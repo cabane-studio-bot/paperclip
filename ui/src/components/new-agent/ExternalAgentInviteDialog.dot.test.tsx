@@ -133,7 +133,7 @@ describe("Dot invitation", () => {
       verify()!.click();
     }
     await vi.waitFor(() => expect(document.querySelector('a[href="/agents/agent-1/runtime"]')?.textContent).toContain("Runtime settings"));
-    expect(document.body.textContent).toContain("Revoke connection, then Pair Dot");
+    expect(document.body.textContent).toContain("sign in to Paperclip and approve this agent");
     expect(document.body.textContent).not.toMatch(/Retry test event|test event expired|person who paired|Connected to Paperclip: complete/);
     expect(verify()).toBeNull();
     expect(copyTextToClipboard).not.toHaveBeenCalled();

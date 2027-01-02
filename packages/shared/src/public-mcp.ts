@@ -11,6 +11,31 @@ export const mcpConsentSchema = z.object({
   allowConfiguration: z.boolean().default(false),
 }).strict();
 
+export const mcpAgentConnectionTargetSchema = z.object({
+  bindingId: z.uuid(),
+  generation: z.number().int().nonnegative(),
+  agentId: z.uuid(),
+  agentName: z.string(),
+  providerKind: z.enum(["openai_dot", "claude_duet", "grok_bot"]),
+  intent: z.enum(["connect", "reconnect"]),
+  permissions: z.string(),
+  accessDuration: z.string(),
+}).strict();
+
+export type McpAgentConnectionTarget = z.infer<typeof mcpAgentConnectionTargetSchema>;
+
+export const mcpAgentConnectionTargetQuerySchema = z.object({ companyId: z.uuid() }).strict();
+
+export const mcpAgentConnectionConsentSchema = z.discriminatedUnion("decision", [
+  z.object({
+    decision: z.literal("approve"),
+    companyId: z.uuid(),
+    bindingId: z.uuid(),
+    generation: z.number().int().nonnegative(),
+  }).strict(),
+  z.object({ decision: z.literal("deny") }).strict(),
+]);
+
 export interface McpConnectionRequest {
   id: string;
   clientName: string;

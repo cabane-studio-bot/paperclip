@@ -16,6 +16,7 @@ import { api } from "../api/client";
 import { describeError } from "../api/errors";
 import { cn } from "@/lib/utils";
 import { ANALYTICS_NO_CAPTURE_CLASS } from "@/lib/analytics/privacy";
+import { McpAgentConsent } from "./McpAgentConsent";
 
 const PAIRING_CODE_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 
@@ -35,9 +36,9 @@ function ClientOrigin({ origin }: { origin: string }) {
   </div>;
 }
 
-export function McpConnectPage({ agentPairingOnly = false }: { agentPairingOnly?: boolean } = {}) {
+export function McpConnectPage({ agentPairingOnly = false, agentSignedInReview = false }: { agentPairingOnly?: boolean; agentSignedInReview?: boolean } = {}) {
   const { id = "" } = useParams();
-  return <McpConnectRequest key={id} id={id} agentPairingOnly={agentPairingOnly} />;
+  return <McpConnectRequest key={`${id}:${agentSignedInReview}`} id={id} agentPairingOnly={agentPairingOnly} agentSignedInReview={agentSignedInReview} />;
 }
 
 export function McpDevicePage({ initialCode }: { initialCode?: string } = {}) {
@@ -52,17 +53,24 @@ export function McpDevicePage({ initialCode }: { initialCode?: string } = {}) {
     </form></Card></div>;
 }
 
-function McpConnectRequest({ id, device = false, agentPairingOnly = false, onEditCode }: { id: string; device?: boolean; agentPairingOnly?: boolean; onEditCode?: () => void }) {
+function McpConnectRequest({ id, device = false, agentPairingOnly = false, agentSignedInReview = false, onEditCode }: { id: string; device?: boolean; agentPairingOnly?: boolean; agentSignedInReview?: boolean; onEditCode?: () => void }) {
   const requestPrefix = agentPairingOnly ? "/dot-mcp/requests" : "/mcp/requests";
   const [companyId, setCompanyId] = useState("");
+  const [usePairingCode, setUsePairingCode] = useState(false);
   const [pairingCode, setPairingCode] = useState("");
   const [writeEnabled, setWriteEnabled] = useState(true);
   const [deviceResult, setDeviceResult] = useState<"approved" | "denied" | null>(null);
-  const request = useQuery({ queryKey: [device ? "mcp-device" : agentPairingOnly ? "dot-mcp-request" : "mcp-request", id], queryFn: () => api.get<McpConnectionRequest>(device ? `/mcp/device?user_code=${encodeURIComponent(id)}` : `${requestPrefix}/${encodeURIComponent(id)}`) });
+  const describePrefix = agentSignedInReview ? "/mcp/requests" : requestPrefix;
+  const request = useQuery({
+    queryKey: [device ? "mcp-device" : agentSignedInReview ? "mcp-agent-review" : agentPairingOnly ? "dot-mcp-request" : "mcp-request", id],
+    queryFn: ({ signal }) => api.get<McpConnectionRequest>(device ? `/mcp/device?user_code=${encodeURIComponent(id)}` : `${describePrefix}/${encodeURIComponent(id)}`, { signal }),
+  });
   const requestView = useQueryView(request);
   const data = request.data;
   const trimmedPairingCode = pairingCode.trim();
-  const previewEnabled = Boolean(data?.agentConnection) && !device && PAIRING_CODE_PATTERN.test(trimmedPairingCode);
+  const showAgentConsent = data?.agentConnection && agentPairingOnly && !device && requestView.kind !== "error";
+  const showPairingCode = data?.agentConnection && !device && (!agentPairingOnly || (showAgentConsent && usePairingCode));
+  const previewEnabled = Boolean(showPairingCode) && PAIRING_CODE_PATTERN.test(trimmedPairingCode);
   // A read-only preview behind a POST. The code is part of the key so an older
   // preview is dropped the moment the code changes and a late response for an
   // old code is ignored; it stays in this component's memory, never in the
@@ -100,9 +108,10 @@ function McpConnectRequest({ id, device = false, agentPairingOnly = false, onEdi
   const requirePairing = grokPairing || duetPairing ||
     (data?.agentConnection && !device && data.redirectOrigin === "https://claude.ai");
   const needsOngoingAccess = (grokPairing || duetPairing) && data?.offlineAccess !== true;
-  const canPair = pairingPreview && !needsOngoingAccess && !pairDot.isPending;
+  const canPair = pairingPreview && !needsOngoingAccess && !pairDot.isPending && (!agentPairingOnly || requestView.kind === "ready");
   if (deviceResult) return <div className="mx-auto max-w-xl py-10"><Card className="block space-y-4 p-6"><Paperclip className="size-8" /><h1 className="text-xl font-semibold">{deviceResult === "approved" ? "Access approved" : "Connection declined"}</h1><p className="text-sm">{deviceResult === "approved" ? "Return to your assistant. It will finish connecting automatically." : "No access was granted. You can start a new connection from your assistant."}</p><Button variant="outline" asChild><Link to="/">Back to Paperclip</Link></Button></Card></div>;
-  const returnPath = device ? `/mcp-device?user_code=${encodeURIComponent(id)}` : `${agentPairingOnly ? "/dot-connect" : "/mcp-connect"}/${id}`;
+  const returnPath = device ? `/mcp-device?user_code=${encodeURIComponent(id)}` : `/mcp-connect/${encodeURIComponent(id)}`;
+  const reviewPath = `/dot-connect/${encodeURIComponent(id)}/review`;
   return <div className="mx-auto max-w-xl py-10">
     <Card className="block space-y-4 p-6">
       <div className="flex items-center gap-3">
@@ -116,9 +125,14 @@ function McpConnectRequest({ id, device = false, agentPairingOnly = false, onEdi
       {requestView.kind === "error" && <QueryErrorState error={requestView.error} action="load this connection request" onRetry={requestView.retry} retrying={requestView.isFetching} />}
       {requestView.kind === "error" && <p className="text-sm text-muted-foreground">Start a new connection from your assistant.</p>}
       {device && requestView.kind === "error" && <Button variant="outline" onClick={onEditCode}>Enter a different code</Button>}
-      {data?.agentConnection && !device && <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (canPair) pairDot.mutate(); }}>
+      {showAgentConsent && !usePairingCode && (agentSignedInReview ? <McpAgentConsent request={data} requestReady={requestView.kind === "ready"} reviewPath={reviewPath} onUseCode={() => setUsePairingCode(true)} /> : <div className="flex flex-wrap items-center justify-between gap-3">
+        <Button variant="outline" type="button" onClick={() => setUsePairingCode(true)}>Use a pairing code</Button>
+        <Button asChild><a href={reviewPath}>Continue with Paperclip</a></Button>
+      </div>)}
+      {agentSignedInReview && data && !data.agentConnection && <p role="alert" className="text-sm text-destructive">This request is for a personal connection. Open the original authorization link from your assistant.</p>}
+      {showPairingCode && <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (canPair) pairDot.mutate(); }}>
         <p className="text-sm">Enter the one-use code from Paperclip’s agent setup to review this connection’s access. Access is granted only when you approve the named agent below.</p>
-        {data.requiresSignIn && (requirePairing || agentPairingOnly) && <p className="text-sm text-muted-foreground">The pairing code lets you continue without signing in. Close this tab to cancel.</p>}
+        {data?.requiresSignIn && (requirePairing || agentPairingOnly) && <p className="text-sm text-muted-foreground">The pairing code lets you continue without signing in. Close this tab to cancel.</p>}
         <label htmlFor="dot-pairing-code" className="text-sm">Pairing code</label>
         <Input id="dot-pairing-code" type="password" autoComplete="off" value={pairingCode} onChange={event => setPairingCode(event.target.value)} required maxLength={32} />
         {previewPending && <p role="status" className="text-sm text-muted-foreground">Checking pairing code…</p>}
@@ -137,10 +151,17 @@ function McpConnectRequest({ id, device = false, agentPairingOnly = false, onEdi
         </dl>}
         {previewEnabled && preview.view.kind === "error" && <QueryErrorState size="inline" error={preview.error} action="check this pairing code" onRetry={preview.view.retry} retrying={preview.view.isFetching} />}
         {pairDot.error && <p role="alert" className="text-sm text-destructive">{describeError(pairDot.error, { action: "connect this agent" }).body}</p>}
-        <div className="flex justify-end"><Button type="submit" disabled={!canPair}>{pairDot.isPending ? "Connecting…" : "Allow agent connection"}</Button></div>
+        <div className={cn("flex gap-3", agentPairingOnly ? "justify-between" : "justify-end")}>
+          {agentPairingOnly && <Button variant="outline" type="button" disabled={pairDot.isPending} onClick={() => {
+            setUsePairingCode(false);
+            setPairingCode("");
+            pairDot.reset();
+          }}>Back</Button>}
+          <Button type="submit" disabled={!canPair}>{pairDot.isPending ? "Connecting…" : "Allow agent connection"}</Button>
+        </div>
       </form>}
-      {data && <>
-        {data.requiresSignIn ? !requirePairing && !agentPairingOnly && <Button asChild><Link to={`/auth?next=${encodeURIComponent(returnPath)}`}>Sign in / Create account</Link></Button> : <>
+      {data && !agentPairingOnly && <>
+        {data.requiresSignIn ? !requirePairing && <Button asChild><Link to={`/auth?next=${encodeURIComponent(returnPath)}`}>Sign in / Create account</Link></Button> : <>
           {!requirePairing && <>
             {data.requestedCompanyId ? <div className="flex items-center gap-4 rounded-md border border-border p-4">
               {company && <CompanyPatternIcon companyName={company.name} logoUrl={company.logoUrl} className="size-14 shrink-0 rounded-lg text-xl" />}

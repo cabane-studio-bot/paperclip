@@ -528,6 +528,7 @@ function connectionActivityVerb(action: string, details: ActivityDetails): strin
   switch (event) {
     case "pairing_created": return name ? `created a ${name} invitation for` : "created an invitation for";
     case "paired": return name ? `connected ${name} to` : "connected an external agent to";
+    case "reauthorized": return name ? `reconnected ${name} to` : "reconnected an external agent to";
     case "intake_created": return name ? `requested work through ${name} on` : "requested work on";
     case "assignment_fenced": return name ? `ended ${name} access to an assignment for` : "ended access to an assignment for";
     case "binding_revoked": return name ? `revoked ${name} access for` : "revoked external access for";

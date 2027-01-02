@@ -116,7 +116,7 @@ function GrokRuntimeSettings({ companyId, agentId, account }: {
             <Input id={pairingCodeId} type="password" autoComplete="off" readOnly value={pairing.pairingCode} onFocus={e => e.target.select()} />
             <CopyText key={pairing.bindingId} text={pairing.pairingCode} ariaLabel="Copy pairing code" className={buttonVariants({ variant: "outline", size: "sm" })}>Copy code</CopyText>
           </div>
-          <p className="text-xs text-muted-foreground">Copy this code into Paperclip’s authorization page. Keep it out of Bot chat.</p>
+          <p className="text-xs text-muted-foreground">Choose Continue with Paperclip on the authorization page to sign in and approve this agent. If you need this code, choose Use a pairing code there. Keep it out of Bot chat.</p>
         </div>
       </>}
     </>}

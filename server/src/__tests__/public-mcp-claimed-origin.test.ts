@@ -288,4 +288,50 @@ describePostgres("public MCP origin after a warm-pool claim", () => {
     expect(museBinding.status, JSON.stringify(museBinding.body)).toBe(200);
     expect(museBinding.body.publicOrigin).toBe(CANONICAL_ORIGIN);
   }, 120_000);
+
+  it("returns a Dot OAuth request to the signed-in session on the claimed origin", async () => {
+    if (!app) throw new Error("Missing app");
+    const http = request(app);
+    const host = new URL(CANONICAL_ORIGIN).host;
+    const [agent] = await db.insert(agents).values({ companyId, name: "Signed-in Dot", role: "engineer", status: "active",
+      adapterType: "paperclip_runner", adapterConfig: { provider: "openai_dot" } }).returning();
+    const bindingPath = `/api/companies/${companyId}/agents/${agent!.id}/dot-binding`;
+    const pairing = await http.post(bindingPath).set("Host", host).set("Origin", CANONICAL_ORIGIN)
+      .set("x-test-operator", userId).send({}).expect(201);
+    const resource = `${CANONICAL_ORIGIN}/mcp/runner`;
+    const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+    const verifier = randomBytes(32).toString("base64url");
+    const registered = await http.post("/mcp/runner/oauth/register").set("Host", host)
+      .send({ client_name: "ChatGPT", redirect_uris: [redirectUri], grant_types: ["authorization_code", "refresh_token"] }).expect(201);
+    const clientId = registered.body.client_id;
+    const authorization = await http.get("/mcp/runner/oauth/authorize").set("Host", host).query({
+      client_id: clientId, redirect_uri: redirectUri, resource, response_type: "code", scope: "paperclip:agent offline_access",
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256",
+    }).expect(303);
+    const browserUrl = new URL(authorization.headers.location);
+    expect(browserUrl.origin).toBe(CANONICAL_ORIGIN);
+    expect(browserUrl.pathname).toMatch(/^\/dot-connect\/pcmcp_request_[A-Za-z0-9_-]{43}$/);
+    const id = browserUrl.pathname.split("/").at(-1)!;
+    const agentRequest = `/api/dot-mcp/requests/${id}`;
+    const anonymous = await http.get(agentRequest).set("Host", host).expect(200);
+    expect(anonymous.body).toMatchObject({ requiresSignIn: true, companies: [] });
+    const signedIn = await http.get(`/api/mcp/requests/${id}`).set("Host", host).set("x-test-operator", userId).expect(200);
+    expect(signedIn.body).toMatchObject({ requiresSignIn: false, agentConnection: true,
+      companies: [expect.objectContaining({ id: companyId, canWrite: true })] });
+    const targets = await http.get(agentRequest + "/agent-targets").query({ companyId }).set("Host", host).set("x-test-operator", userId).expect(200);
+    expect(targets.body).toEqual([expect.objectContaining({ bindingId: pairing.body.bindingId, agentId: agent!.id, intent: "connect" })]);
+    const { bindingId, generation } = targets.body[0];
+    const approval = await http.post(agentRequest + "/agent-consent").set("Host", host).set("Origin", CANONICAL_ORIGIN)
+      .set("x-test-operator", userId).send({ decision: "approve", companyId, bindingId, generation }).expect(200);
+    const redirect = new URL(approval.body.redirectUrl);
+    expect(`${redirect.origin}${redirect.pathname}`).toBe(redirectUri);
+    const tokens = await http.post("/mcp/runner/oauth/token").set("Host", host).type("form").send({
+      grant_type: "authorization_code", client_id: clientId, redirect_uri: redirectUri, resource,
+      code: redirect.searchParams.get("code"), code_verifier: verifier,
+    }).expect(200);
+    const inbox = await http.post("/mcp/runner").set("Host", host).set("Authorization", `Bearer ${tokens.body.access_token}`)
+      .set("Accept", "application/json, text/event-stream")
+      .send({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "paperclip_dot_inbox", arguments: {} } }).expect(200);
+    expect(inbox.body.result?.structuredContent).toMatchObject({ outcome: "completed", result: { bindingId } });
+  }, 120_000);
 });

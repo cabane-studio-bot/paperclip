@@ -1,4 +1,4 @@
-import type { DotVerification } from "../lib/dot-setup-prompt";
+import { DOT_PLUGINS_URL, type DotVerification } from "../lib/dot-setup-prompt";
 import { AgentSetupPrompt } from "./AgentSetupPrompt";
 import { CopyText } from "./CopyText";
 import { DotConnectionPrompt } from "./DotConnectionPrompt";
@@ -12,7 +12,7 @@ export type DotManualPairingCode = {
 export function DotPluginSteps({ resourceUrl, pairingCode }: { resourceUrl: string; pairingCode?: DotManualPairingCode }) {
   return <ol className="list-decimal space-y-3 pl-5 text-sm text-muted-foreground">
     <li>
-      Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">Plugins in ChatGPT</a>{" "}
+      Open <a href={DOT_PLUGINS_URL} target="_blank" rel="noopener noreferrer" className="text-foreground underline underline-offset-4">Plugins in ChatGPT</a>{" "}
       and choose <strong>Add → Add custom MCP server</strong>. If you already added a plugin for this agent, reuse it and skip to step 3.
     </li>
     <li>
@@ -21,7 +21,7 @@ export function DotPluginSteps({ resourceUrl, pairingCode }: { resourceUrl: stri
       Keep the other settings, accept ChatGPT’s custom server warning, then create the plugin.
     </li>
     <li>
-      Connect the plugin and enter your one-use code on the Paperclip page that opens.
+      Connect the plugin. On the Paperclip page, choose <strong>Continue with Paperclip</strong> and sign in to approve this agent. To pair in a browser without signing in, choose <strong>Use a pairing code</strong>.
       {pairingCode && <div className="my-2"><AgentSetupPrompt
         prompt={pairingCode.code}
         validatePrompt={pairingCode.validate}
@@ -35,7 +35,7 @@ export function DotPluginSteps({ resourceUrl, pairingCode }: { resourceUrl: stri
           failed: "Could not copy automatically. Select and copy the code above, or try again.",
         }}
       /></div>}{" "}
-      Check the company, agent, and permissions, then choose <strong>Allow agent connection</strong>.
+      Check the company, agent, and permissions before approving access.
     </li>
   </ol>;
 }

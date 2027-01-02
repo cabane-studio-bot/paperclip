@@ -7,7 +7,7 @@ import { dotInvitationsApi, type DotConnection, type DotPairing } from "../api/d
 import { agentConnectionLifecycleGuidance, connectionLifecycleBlock } from "@/lib/agent-connection-lifecycle";
 import { Button } from "./ui/button";
 import { dotConnectionQuery } from "../lib/dot-connection-query";
-import { buildDotSetupPrompt, dotChatPrompt, dotExpiredSubscriptionHelp, dotReconnect, dotSubscriptionRenewal, dotSubscriptionRenewalTarget, dotTestExpired, dotVerificationTarget } from "../lib/dot-setup-prompt";
+import { buildDotSetupPrompt, DOT_PLUGINS_URL, dotChatPrompt, dotExpiredSubscriptionHelp, dotReconnect, dotSubscriptionRenewal, dotSubscriptionRenewalTarget, dotTestExpired, dotVerificationTarget } from "../lib/dot-setup-prompt";
 import { AgentSetupPrompt } from "./AgentSetupPrompt";
 import { DotManualPairingGuide } from "./DotManualPairingGuide";
 import { DotConnectionPrompt } from "./DotConnectionPrompt";
@@ -176,6 +176,7 @@ export function DotRunnerConnection({ companyId, agentId }: {
     <div className="flex flex-wrap items-center gap-2">
       {!b && !blockedLifecycle && <Button type="button" variant="outline" disabled={cannotPair} onClick={() => pair.mutate()}>Pair Dot</Button>}
       {pendingOwner && !currentPairing && !blockedLifecycle && <Button type="button" variant="outline" disabled={cannotPair} onClick={() => pair.mutate(b.id)}>Create a new prompt</Button>}
+      {!cannotPair && !blockedLifecycle && (reconnect || b?.canReconnect) && <Button variant="outline" asChild><a href={DOT_PLUGINS_URL} target="_blank" rel="noopener noreferrer">Reconnect in ChatGPT</a></Button>}
       {b?.subscriptionVerified && !updatesPaused && !reconnect && !blockedLifecycle && <Button type="button" variant="outline" disabled={test.isPending || b.hasPendingChallenge} onClick={() => test.mutate()}>Test event delivery</Button>}
       <Button type="button" variant="outline" onClick={() => { setCopyBlockedFor(undefined); void state.refetch(); }}>Refresh connection</Button>
       {b && <Button type="button" variant="outline" disabled={revoke.isPending || pair.isPending} onClick={() => revoke.mutate({ path, expectedBindingId: b.id, queryKey: key })}>Revoke connection</Button>}

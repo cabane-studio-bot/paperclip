@@ -29,12 +29,13 @@ for request routing and qualification across providers.
      plugin and paste the server URL from the invitation. Keep the other
      settings, accept the custom server warning, and create the plugin. ChatGPT
      selects OAuth with a Client ID Metadata Document by default.
-   - Connect the plugin. Use **Copy pairing code** for the Paperclip page that
-     opens. Entering a valid code first shows the exact company, agent,
-     permissions, and ongoing revocable access duration; previewing consumes no
-     code and creates no grant. Choose **Allow agent connection**. No operator
-     sign-in is needed in that browser. The personal `/mcp/paperclip` connection
-     cannot execute as Dot.
+   - Connect the plugin. On the Paperclip page, choose **Continue with Paperclip**
+     and sign in as the operator who started setup. Review the company, agent,
+     permissions, and access duration before approving. If you're using a browser
+     without a Paperclip session, you can choose **Use a pairing code** and use
+     **Copy pairing code** in the original setup tab. Previewing the code leaves
+     it available until approval. Use the dedicated `/mcp/runner` connection to
+     execute as Dot.
    - Return to the invitation and choose **Copy setup message**. Send it to Dot
      with the connected plugin attached. This one message verifies task updates,
      requests the initial avatar import, and provides instructions for future
@@ -54,10 +55,13 @@ for request routing and qualification across providers.
    still needs to confirm task updates. This action verifies event delivery and preserves the existing chat
    instructions and avatar. Only the signed-in person who paired this Dot can
    copy these prompts. Other operators can see the connection status and ask
-   that person to finish verification. If Paperclip
-   reports that authorization is no longer valid, open this agent’s
-   **Harness / Runtime** settings. Choose **Revoke connection**, then **Pair Dot**
-   to authorize a new connection before retrying any expired test event.
+   that person to finish verification. If ChatGPT asks to reconnect a saved
+   binding, choose **Continue** in ChatGPT or **Reconnect in ChatGPT** in this
+   agent's **Harness / Runtime** settings. Use the existing plugin, choose
+   **Continue with Paperclip**, and approve access for the same agent. Once
+   ChatGPT finishes connecting, return to Runtime to verify task updates.
+   If the binding was already revoked, use **Pair Dot** on the same agent to
+   start a new setup.
 4. The OAuth code approval pairs Dot atomically. Attach the connected plugin
    to the Dot conversation if ChatGPT has not exposed its action tools. Dot calls
    `paperclip_dot_inbox` to verify access, then subscribes to
@@ -761,7 +765,14 @@ Managed task environments can host the external Runner for Dot, Grok Bot, and Mu
 
 The first managed version does not expose Paperclip workspace tools, even when the Runner itself has a sandbox directory. Keep `dotWorkspaceAccess` off. Assigned app tools still execute through their existing control-plane gateway and scoped grants. The Runner receives no OpenAI credential.
 
-The Cloud front door must forward the dedicated `/mcp/runner` protocol endpoints, OAuth discovery/authorization/token routes, and `/dot-connect/:requestId` pairing page without requiring a browser stack session. The page uses `/api/dot-mcp/requests/:requestId` for read and one-use pairing preview/approval. These aliases reject personal assistant request IDs. Regular `/mcp-connect` consent and assistant connection management retain normal sign-in. Deploy the corresponding Cloud ingress change with the tenant app; upgrading only the UI is insufficient.
+The Cloud front door forwards the dedicated `/mcp/runner` protocol endpoints,
+OAuth discovery/authorization/token routes, and `/dot-connect/:requestId`
+pairing page without requiring a browser stack session. Its public API aliases
+allow request metadata and one-use pairing preview and approval. The separate
+`/dot-connect/:requestId/review` page and signed-in agent selection and approval
+requests use the normal authenticated tenant lane. Keep the public route
+exceptions exact so that lane supplies the real operator identity. Regular
+`/mcp-connect` consent and assistant connection management also use normal sign-in.
 
 Remote startup checks `externalProviderCapabilities` for `openai_dot_mcp`, verifies the artifact digest, and uses the existing authenticated Runner transport. Before dispatch, it also requires the sandbox process marker and Linux boot/start fingerprint; a connected transport alone is insufficient. A pre-Dot artifact is rejected before dispatch. Linux controllers use their packaged Linux artifact; a development controller on another platform must set `PAPERCLIP_RUNNER_REMOTE_BINARY_PATH` to a current binary built for the sandbox platform.
 

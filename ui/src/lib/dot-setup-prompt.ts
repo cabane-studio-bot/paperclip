@@ -3,7 +3,8 @@ import { DOT_CONNECTION_VERIFIED_STATUS, DOT_EVENT_INBOX_GUIDANCE } from "@paper
 
 export const dotSubscriptionRenewal = "Ask the Dot to subscribe again to paperclip.dot.mailbox_updated with the same company and binding ID. You do not need to pair it again.";
 export const dotExpiredSubscriptionHelp = "Renewal requires an idle agent and a valid authorization. If you paired this Dot and it still has access, ask it to renew paperclip.dot.mailbox_updated with the existing plugin and callback. If the plugin lost access, the pairing operator can reconnect it from Runtime.";
-export const dotReconnect = "This Dot’s authorization is no longer valid. To reconnect, choose Revoke connection, then Pair Dot in this agent’s Runtime settings.";
+export const DOT_PLUGINS_URL = "https://chatgpt.com/plugins";
+export const dotReconnect = "This Dot’s authorization needs to be renewed. Open the existing plugin in ChatGPT, choose Connect, then sign in to Paperclip and approve this agent.";
 
 const dotScheduleInstructions = "Reuse scheduled tasks for this exact binding. Use at most one listener and one renewal named for it. Never schedule inbox polling.";
 

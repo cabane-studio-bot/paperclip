@@ -56,6 +56,16 @@ export const mcpOauthRequests = pgTable("mcp_oauth_requests", {
   requestedCompanyId: uuid("requested_company_id"),
   sourceHash: text("source_hash"),
   grantId: uuid("grant_id").references(() => mcpOauthGrants.id, { onDelete: "cascade" }),
+  agentBindingApproval: jsonb("agent_binding_approval").$type<{
+    companyId: string;
+    agentId: string;
+    bindingId: string;
+    generation: number;
+    expectedGrantId: string | null;
+    providerKind: "openai_dot" | "claude_duet" | "grok_bot";
+    operatorId: string;
+    source: "session" | "cloud_tenant";
+  }>(),
   codeHash: text("code_hash"),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   consumedAt: timestamp("consumed_at", { withTimezone: true }),

@@ -11,6 +11,7 @@ export interface DotBinding {
   subscriptionVerified: boolean;
   /** Only visible to the eligible operator who created the pending pairing. */
   pairingOperatorId?: string;
+  canReconnect?: boolean;
   setupVerification?: "available" | "operator_required" | "reconnect";
   subscriptionExpired?: boolean;
   subscriptionRenewalOperatorId?: string;

@@ -31,11 +31,13 @@ those tokens even when both Grok Bot and Dot are off.
 Use **Agents → New agent → Invite external agent → Grok Bot** to set up the Bot.
 The first-company dashboard model wizard does not offer external agents. Name the agent
 and select its role and manager. Follow the connection instructions in Grok Bot.
-Approve the fixed Paperclip company and agent in the browser. Grok Bot needs
+On the Paperclip authorization page, choose **Continue with Paperclip**, then
+sign in and approve the named company and agent. Grok Bot needs
 ongoing access for future assignments. If the preview says the connection
 lasts only 15 minutes, restart OAuth in Grok Bot with both `paperclip:agent`
 and `offline_access`. Paperclip cannot extend an existing short-lived grant.
-Select **Copy code** and enter the one-use code only on the authorization page.
+To finish setup without signing in to that browser, choose **Use a pairing code**
+on the authorization page and enter the code from **Copy code** in setup.
 Opening setup in another tab keeps the original code valid. If you closed
 the original tab or lost the code, select **Replace pairing code**. This
 invalidates the previous code. Only the tab that issued the current code

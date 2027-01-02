@@ -385,6 +385,9 @@ import {
   revokeToolTrustRuleSchema,
   unbindToolProfileBindingSchema,
   importMcpJsonSchema,
+  mcpAgentConnectionConsentSchema,
+  mcpAgentConnectionTargetQuerySchema,
+  mcpAgentConnectionTargetSchema,
   mcpConsentSchema,
   toolPolicyTestRequestSchema,
   createToolMcpGatewaySchema,
@@ -1854,7 +1857,7 @@ function resolveOperationAuthLevel(
       || key === "GET /api/dot-mcp/requests/{id}"
       || key === "POST /api/dot-mcp/requests/{id}/dot-pairing"
       || key === "POST /api/dot-mcp/requests/{id}/dot-pairing/preview") return "public";
-  if (path === "/api/mcp/setup" || path === "/api/mcp/device/consent" || path.startsWith("/api/mcp/requests/") || path.startsWith("/api/mcp/connections")) return "board";
+  if (path === "/api/mcp/setup" || path === "/api/mcp/device/consent" || path.startsWith("/api/mcp/requests/") || path.startsWith("/api/mcp/connections") || path.startsWith("/api/dot-mcp/requests/")) return "board";
   if (/^\/api\/companies\/\{companyId\}\/agents\/\{agentId\}\/dot-binding(?:\/event-test)?$/.test(path)) return "board";
   if (path === "/api/companies/{companyId}/dot-invitations") return "board";
   if (path === "/api/companies/{companyId}/duet-invitations"
@@ -15474,6 +15477,7 @@ const dotInvitationResponseSchema = z.object({
     pairingOperatorId: z.string().optional(),
     setupVerification: z.enum(["available", "operator_required", "reconnect"]).optional(),
     subscriptionExpiresInMs: z.number().int().positive().nullable().optional(),
+    canReconnect: z.boolean().optional(),
     assignment: z.object({ status: z.string(), attentionRequired: z.boolean() }).nullable().optional(),
     chatOperatorId: z.string().optional(),
     subscriptionRenewalOperatorId: z.string().optional(),
@@ -15680,6 +15684,18 @@ for (const suffix of ["/dot-pairing/preview", "/dot-pairing"]) registerCurrentRo
     : "Consume a same-origin one-use pairing capability and approve its exact Dot agent connection",
   body: z.object({ pairingCode: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }).strict(),
   responses: { 200: r.ok(), 400: r.badRequest, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "get", path: "/api/dot-mcp/requests/{id}/agent-targets", tags: ["tool-gateway"],
+  summary: "List named agents a signed-in operator can connect to this client",
+  query: mcpAgentConnectionTargetQuerySchema,
+  responses: { 200: r.ok(z.array(mcpAgentConnectionTargetSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post", path: "/api/dot-mcp/requests/{id}/agent-consent", tags: ["tool-gateway"],
+  summary: "Approve or decline a named agent connection in a same-origin operator session",
+  body: mcpAgentConnectionConsentSchema,
+  responses: { 200: r.ok(z.object({ redirectUrl: z.url() })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 registerCurrentRoute({
   method: "post", path: "/api/mcp/requests/{id}/consent", tags: ["tool-gateway"],

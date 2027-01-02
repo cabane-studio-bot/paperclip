@@ -1,6 +1,6 @@
 {
-  "id": "7d1aaead-b62d-4242-8aff-6dffddcd34d6",
-  "prevId": "8fcc9396-d1c6-44da-8d37-0ee2a24c13a8",
+  "id": "ba68d5c5-cfa1-492a-ae6c-ba99d7f8e0ff",
+  "prevId": "d403ac4b-35ec-4e26-86e7-5b1f41ce9dcf",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4997,6 +4997,34 @@
           ],
           "isUnique": false,
           "where": "\"agent_wakeup_requests\".\"idempotency_key\" IS NOT NULL",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_wakeup_requests_external_work_key_idx": {
+          "name": "agent_wakeup_requests_external_work_key_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"idempotency_key\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"agent_wakeup_requests\".\"idempotency_key\" LIKE 'muse-work:%' OR \"agent_wakeup_requests\".\"idempotency_key\" LIKE 'dot-work:%'",
           "concurrently": true,
           "method": "btree",
           "with": {}
@@ -20645,6 +20673,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "self_env_var_name": {
+          "name": "self_env_var_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "justification": {
           "name": "justification",
           "type": "text",
@@ -25427,6 +25461,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "default_agent_pin_initialized": {
+          "name": "default_agent_pin_initialized",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -54014,6 +54055,28 @@
           "method": "btree",
           "with": {}
         },
+        "issues_external_intake_key_idx": {
+          "name": "issues_external_intake_key_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"origin_id\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"issues\".\"origin_id\" LIKE 'dot-intake:%'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
         "issues_company_origin_issue_idx": {
           "name": "issues_company_origin_issue_idx",
           "columns": [
@@ -81115,6 +81178,12 @@
         "grant_id": {
           "name": "grant_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_binding_approval": {
+          "name": "agent_binding_approval",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

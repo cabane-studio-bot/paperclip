@@ -13,7 +13,8 @@ import { agentVisibleToUserSql } from "./agent-privacy.js";
 import type { AgentConfigurationPatch, AgentConfigurationRecord } from "../lib/agent-records.js";
 import { authorizationServiceWithRetainedRows, type RetainedAuthorizationRows } from "./authorization.js";
 import { instanceSettingsService } from "./instance-settings.js";
-import { McpOAuthError, type McpPrincipal } from "./public-mcp/oauth.js";
+import { McpOAuthError } from "./public-mcp/oauth-error.js";
+import type { McpPrincipal } from "./public-mcp/oauth.js";
 
 export function requireGrokRefreshScope(scopes: readonly string[]) {
   if (!scopes.includes("offline_access")) {

@@ -563,7 +563,7 @@ describe("DotRunnerConnection", () => {
     const verify = () => el.querySelector<HTMLButtonElement>('button[aria-label="Copy verification prompt"]');
     const button = (label: string) => [...el.querySelectorAll("button")].find(b => b.textContent === label);
     if (when === "on copy") await act(async () => verify()!.click());
-    await vi.waitFor(() => expect(el.textContent).toContain("Revoke connection, then Pair Dot"));
+    await vi.waitFor(() => expect(el.querySelector('a[href="https://chatgpt.com/plugins"]')?.textContent).toBe("Reconnect in ChatGPT"));
     expect(el.textContent).not.toMatch(/test event expired|person who paired|Connection: connected/);
     expect(button("Test event delivery")).toBeUndefined();
     expect(verify()).toBeNull();

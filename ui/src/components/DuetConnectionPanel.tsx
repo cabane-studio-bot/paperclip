@@ -240,7 +240,7 @@ function DuetPairingFields({ pairing, url }: { pairing: DotPairing; url: string 
       </div>
     </div>
     <div className="space-y-2">
-      <p>2. Choose Connect in Claude. Paste the code only on the Paperclip consent page. Check the company, agent and permissions before approving. Keep it out of chat.</p>
+      <p>2. Choose Connect in Claude, then Continue with Paperclip to sign in and approve this agent. To approve without signing in, choose Use a pairing code on the Paperclip consent page. Check the company, agent, and permissions before approving.</p>
       <label htmlFor={id} className="text-xs text-muted-foreground">One-use pairing code · Expires {formatDateTime(pairing.expiresAt, { includeYear: false })}</label>
       <div className={`flex items-center gap-2 ${ANALYTICS_NO_CAPTURE_CLASS}`}>
         <Input id={id} type="password" readOnly autoComplete="off" value={pairing.pairingCode} onFocus={event => event.target.select()} />

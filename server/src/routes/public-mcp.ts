@@ -12,7 +12,7 @@ import { type PublicMcpEvents } from "../services/public-mcp/events.js";
 import type { PublicMcpToolExtension } from "../services/public-mcp/dot-runner.js";
 import { withAgentMcpRequest, withAgentMcpSpan } from "../services/public-mcp/agent-mcp-timing.js";
 import { McpEventError } from "../services/public-mcp/event-webhooks.js";
-import { DOT_RUNNER_MCP_PATH, DOT_RUNNER_MCP_SCOPES, mcpConsentSchema, mcpInvitation, mcpSetupUrl } from "@paperclipai/shared";
+import { DOT_RUNNER_MCP_PATH, DOT_RUNNER_MCP_SCOPES, mcpAgentConnectionConsentSchema, mcpAgentConnectionTargetQuerySchema, mcpConsentSchema, mcpInvitation, mcpSetupUrl } from "@paperclipai/shared";
 import { renderMcpSetup, mcpSetupMarkdown } from "../services/public-mcp/setup.js";
 import { McpOAuthError, type PublicMcpOAuth } from "../services/public-mcp/oauth.js";
 import { McpApiError, McpCapabilityError, publicMcpCapabilities, type createPublicMcpExecutor } from "../services/public-mcp/capabilities.js";
@@ -304,6 +304,20 @@ export function publicMcpManagementRoutes(oauth: PublicMcpOAuth, agentOAuth?: Pu
     const parsed = z.object({ pairingCode: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }).strict().safeParse(req.body);
     if (!parsed.success) throw new McpOAuthError("invalid_request", "Enter the one-use code from the agent setup page.");
     res.json(await (await requestOAuth(String(req.params.id), req.path.startsWith("/dot-mcp/"))).consentDotPairing(String(req.params.id), parsed.data.pairingCode));
+  });
+  router.get("/dot-mcp/requests/:id/agent-targets", realUser, authRateLimit(), async (req, res) => {
+    if (isCloudSupportSession(req.actor)) throw new McpOAuthError("access_denied", SUPPORT_SESSION_CREDENTIALS_MESSAGE, 403);
+    const parsed = mcpAgentConnectionTargetQuerySchema.safeParse(req.query);
+    if (!parsed.success) throw new McpOAuthError("invalid_request", "Choose a company to find the agent you want to connect.");
+    const id = String(req.params.id);
+    res.json(await (await requestOAuth(id, true)).listAgentConnectionTargets(id, req.actor, parsed.data.companyId));
+  });
+  router.post("/dot-mcp/requests/:id/agent-consent", realUser, sameOrigin, authRateLimit(), async (req, res) => {
+    if (isCloudSupportSession(req.actor)) throw new McpOAuthError("access_denied", SUPPORT_SESSION_CREDENTIALS_MESSAGE, 403);
+    const parsed = mcpAgentConnectionConsentSchema.safeParse(req.body);
+    if (!parsed.success) throw new McpOAuthError("invalid_request", "Choose the exact agent you want to connect, or decline the request.");
+    const id = String(req.params.id);
+    res.json(await (await requestOAuth(id, true)).consentAgentConnection(id, req.actor, parsed.data));
   });
   router.post("/mcp/requests/:id/consent", realUser, sameOrigin, async (req, res) => {
     const parsed = mcpConsentSchema.safeParse(req.body);

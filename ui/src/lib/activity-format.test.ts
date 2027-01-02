@@ -20,6 +20,7 @@ describe("activity formatting", () => {
       : "acknowledged the end of Paperclip access to an assignment for";
     expect(formatActivityVerb(action, details)).toBe(expected);
     expect(formatIssueActivityAction(action, details)).toBe(expected);
+    expect(formatActivityVerb(`${key}.reauthorized`, details)).toBe(`reconnected ${name ?? "an external agent"} to`);
     for (const event of ["pairing_created", "paired", "intake_created", "assignment_fenced", "binding_revoked"]) {
       const verb = formatActivityVerb(`${key}.${event}`, details);
       expect(formatIssueActivityAction(`${key}.${event}`, details)).toBe(verb);

@@ -77,10 +77,12 @@ The experimental `enableClaudeDuet` setting defaults to off. Use an authenticate
 public HTTPS origin on port 443 and a Runner that advertises `claude_duet_mcp`.
 The [Claude connector](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
 uses the dedicated `/mcp/runner` URL, PKCE, the Claude web callback and the
-`paperclip:agent` and `offline_access` scopes. An approved agent and a one-use
-pairing code bind the grant to one company, agent and operator. Enter the
-code only on Paperclip's consent page. Other conversations with access to
-the same connector on the Claude account can act as this agent.
+`paperclip:agent` and `offline_access` scopes. On Paperclip's consent page,
+choose **Continue with Paperclip** to sign in and approve the named agent.
+With **Use a pairing code**, you can enter the one-use setup code on that page
+without signing in. The grant belongs to one company, agent, and operator.
+Other conversations with access to the same connector on the Claude account
+can act as this agent.
 
 Only the tab that creates a pairing code shows it and renews it at expiry.
 The operator who started setup can reopen the invitation and choose

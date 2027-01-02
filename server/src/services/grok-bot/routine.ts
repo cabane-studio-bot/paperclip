@@ -22,6 +22,37 @@ export const grokWakeAcknowledgementSchema = z.object({ correlationId: z.uuid(),
   bindingGeneration: z.number().int().positive(), challenge: z.string().min(20).max(100).optional() }).strict();
 type Ack = z.infer<typeof grokWakeAcknowledgementSchema>;
 type Delivery = typeof deliverGrokRoutineWake;
+const outstandingDispatchStatuses = ["prepared", "sending", "accepted", "unknown"] as const;
+const offeredWork = or(ne(dispatches.kind, "mailbox_updated"), isNotNull(dispatches.assignmentId));
+
+function requiresDispatchRecovery(now: Date) {
+  return and(offeredWork, or(eq(dispatches.status, "unknown"),
+    and(eq(dispatches.status, "sending"), lte(dispatches.updatedAt, new Date(now.getTime() - 30_000))),
+    and(eq(dispatches.status, "accepted"), lte(dispatches.expiresAt, now))));
+}
+
+export async function renewGrokRoutineAuthorization(tx: Pick<Db, "select" | "update">,
+  input: { companyId: string; agentId: string; bindingId: string; generation: number; previousGrantId: string; now: Date }) {
+  const { companyId, agentId, bindingId, generation, previousGrantId, now } = input;
+  const [routine] = await tx.select({ id: routines.id, recoveryReason: routines.recoveryReason }).from(routines)
+    .where(and(eq(routines.companyId, companyId), eq(routines.agentId, agentId), eq(routines.bindingId, bindingId),
+      eq(routines.bindingGeneration, generation)));
+  if (!routine) return;
+  const routineDispatches = and(eq(dispatches.companyId, companyId), eq(dispatches.routineId, routine.id));
+  const priorVerification = and(routineDispatches, eq(dispatches.bindingId, bindingId),
+    eq(dispatches.bindingGeneration, generation), eq(dispatches.grantId, previousGrantId), eq(dispatches.kind, "verify"),
+    isNull(dispatches.assignmentId));
+  const [heldVerification] = routine.recoveryReason === "dispatch" ? await tx.select({ id: dispatches.id }).from(dispatches)
+    .where(and(priorVerification, eq(dispatches.status, "unknown"))).limit(1) : [];
+  await tx.update(dispatches).set({ status: "cancelled", updatedAt: now })
+    .where(and(priorVerification, inArray(dispatches.status, outstandingDispatchStatuses)));
+  const [remaining] = heldVerification ? await tx.select({ id: dispatches.id }).from(dispatches)
+    .where(and(routineDispatches, requiresDispatchRecovery(now))).limit(1) : [];
+  await tx.update(routines).set({ bindingGeneration: generation + 1, verifiedGrantId: null,
+    verifiedAt: null, lastContactAt: null, updatedAt: now,
+    ...(heldVerification && !remaining ? { recoveryRequiredAt: null, recoveryReason: null } : {}),
+  }).where(eq(routines.id, routine.id));
+}
 
 // The same task may move between human assignments and Grok requests.
 // Only the current run decides which conversation is waiting for this offer.
@@ -44,10 +75,6 @@ const EARLY_WAKE_OFFER_POLL_MS = 200;
 
 /** Existing shared agent grants and assignments own authority; routines only wake the Bot. */
 export function grokRoutineService(db: Db, deliver: Delivery = deliverGrokRoutineWake, { earlyOfferWaitMs = EARLY_WAKE_OFFER_WAIT_MS } = {}) {
-  // An early wake that never received an assignment offered no work, so an
-  // uncertain delivery of it leaves nothing to inspect.
-  const offeredWork = or(ne(dispatches.kind, "mailbox_updated"), isNotNull(dispatches.assignmentId));
-
   async function anyRunIsCurrent(database: Db, companyId: string, agentId: string, runIds: string[]) {
     if (!runIds.length) return false;
     const [run] = await database.select({ id: heartbeatRuns.id }).from(heartbeatRuns).where(and(eq(heartbeatRuns.companyId, companyId),
@@ -78,10 +105,7 @@ export function grokRoutineService(db: Db, deliver: Delivery = deliverGrokRoutin
 
   async function recoveryNeeded(companyId: string, agentId: string) {
     const uncertain = db.select({ id: dispatches.id }).from(dispatches).where(and(
-      eq(dispatches.companyId, companyId), eq(dispatches.routineId, routines.id), offeredWork,
-      or(eq(dispatches.status, "unknown"),
-        and(eq(dispatches.status, "sending"), lte(dispatches.updatedAt, new Date(Date.now() - 30_000))),
-        and(eq(dispatches.status, "accepted"), lte(dispatches.expiresAt, new Date()))),
+      eq(dispatches.companyId, companyId), eq(dispatches.routineId, routines.id), requiresDispatchRecovery(new Date()),
     ));
     const [[held], inspections] = await Promise.all([
       db.select({ id: routines.id }).from(routines).where(and(
@@ -210,7 +234,7 @@ export function grokRoutineService(db: Db, deliver: Delivery = deliverGrokRoutin
       }
       const [active] = input.kind === "verify" ? await tx.select({ id: assignments.id }).from(assignments).where(and(eq(assignments.bindingId, binding.id), inArray(assignments.status, ["offered", "accepted"]))) : [];
       if (active) throw fail("Finish or stop current Paperclip work before verifying the routine again.");
-      const [pending] = input.kind === "verify" ? await tx.select({ id: dispatches.id }).from(dispatches).where(and(eq(dispatches.routineId, routine.id), eq(dispatches.routineRevision, routine.revision), eq(dispatches.kind, "verify"), inArray(dispatches.status, ["prepared", "sending", "accepted", "unknown"]))) : [];
+      const [pending] = input.kind === "verify" ? await tx.select({ id: dispatches.id }).from(dispatches).where(and(eq(dispatches.routineId, routine.id), eq(dispatches.routineRevision, routine.revision), eq(dispatches.kind, "verify"), inArray(dispatches.status, outstandingDispatchStatuses))) : [];
       if (pending) throw fail("Verification already has an outstanding delivery. Inspect it before sending another.");
       const correlationId = randomUUID();
       const common = { schema: "paperclip.external_bot_wake.v1" as const, bindingId: binding.id, bindingGeneration: binding.generation, correlationId };
@@ -367,9 +391,7 @@ export function grokRoutineService(db: Db, deliver: Delivery = deliverGrokRoutin
       eq(dispatches.bindingId, bindingId), eq(dispatches.assignmentId, assignmentId), eq(dispatches.kind, "mailbox_updated"),
       inArray(dispatches.status, ["prepared", "sending", "accepted", "unknown"])));
     const [uncertain] = await db.select({ id: dispatches.id }).from(dispatches).where(and(eq(dispatches.companyId, companyId),
-      eq(dispatches.bindingId, bindingId), offeredWork, or(eq(dispatches.status, "unknown"),
-        and(eq(dispatches.status, "sending"), lte(dispatches.updatedAt, new Date(Date.now() - 30_000))),
-        and(eq(dispatches.status, "accepted"), lte(dispatches.expiresAt, new Date()))))).limit(1);
+      eq(dispatches.bindingId, bindingId), requiresDispatchRecovery(new Date()))).limit(1);
     // A canonical finish closes this session; it never proves a webhook ACK or
     // restores execution authority. Other uncertain deliveries keep their hold.
     if (!uncertain) await db.update(routines).set({ recoveryRequiredAt: null, recoveryReason: null, updatedAt: new Date() })
@@ -441,9 +463,8 @@ export function grokRoutineService(db: Db, deliver: Delivery = deliverGrokRoutin
       await tx.update(routines).set({ lastContactAt: new Date(), updatedAt: new Date(),
         ...(row.kind === "verify" ? { verifiedAt: new Date(), verifiedGrantId: principal.grant.id } : {}) }).where(eq(routines.id, routine.id));
       if (row.kind !== "authority_revoked") {
-        const [other] = await tx.select({ id: dispatches.id }).from(dispatches).where(and(eq(dispatches.routineId, routine.id), offeredWork,
-          or(eq(dispatches.status, "unknown"), and(eq(dispatches.status, "sending"), lte(dispatches.updatedAt, new Date(Date.now() - 30_000))),
-            and(eq(dispatches.status, "accepted"), lte(dispatches.expiresAt, new Date()))))).limit(1);
+        const [other] = await tx.select({ id: dispatches.id }).from(dispatches).where(and(eq(dispatches.routineId, routine.id),
+          requiresDispatchRecovery(new Date()))).limit(1);
         if (!other) await tx.update(routines).set({ recoveryRequiredAt: null, recoveryReason: null })
           .where(and(eq(routines.id, routine.id), eq(routines.recoveryReason, "dispatch")));
       }
