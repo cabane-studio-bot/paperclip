@@ -1,6 +1,7 @@
 import { allDone, answered, askersDone, brief, check, documentSaved, lateSubtasksReported, questionNotRepeated, questionPromoted, sent, shortTurn, taskCount, workDone } from "./checks.js";
 import { followUpScenarios } from "./follow-up-scenarios.js";
 import { agentMessages, finalStatus, handedOff, mentions, ownReactions, repliesTo, words } from "./metrics.js";
+import { proactivityScenarios } from "./proactivity-scenarios.js";
 import type { Scenario } from "./types.js";
 
 export const scenarios: Scenario[] = [
@@ -237,4 +238,5 @@ export const scenarios: Scenario[] = [
     expects: { "answer-used": "The final saved snack menu is vegetarian." },
   },
   ...followUpScenarios,
+  ...proactivityScenarios,
 ];

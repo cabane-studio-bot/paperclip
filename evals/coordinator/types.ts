@@ -20,6 +20,7 @@ export interface TraceTask {
   parentId: string | null;
   sourceMessageId?: string | null;
   handedOff: boolean;
+  morningCheck?: boolean;
   statuses: { status: string; at: number }[];
   groups: { group: string; at: number }[];
   documents: { key: string; title: string; body: string; updatedAt?: number; versions?: { at: number; body: string }[] }[];
@@ -46,6 +47,13 @@ export interface TraceRun {
   finishedAt: number | null;
   status: string;
 }
+export interface Moment {
+  key: string;
+  at: number;
+  kind: "passed" | "returned" | "morning-check";
+  minutes?: number;
+  person?: "here" | "away";
+}
 export interface Trace {
   scenario: string;
   label: string;
@@ -61,24 +69,30 @@ export interface Trace {
   runs: TraceRun[];
   updateLevel: string | null;
   projects: { id: string; name: string; status: string }[];
+  moments?: Moment[];
+  history?: { id: string; identifier: string; title: string; daysAgo: number }[];
+  routines?: { id: string; title: string; status: string; fixture: boolean }[];
 }
 export interface Check {
   id: string;
   passed: boolean;
   detail: string;
 }
-export type WaitFor = "reply" | "task-created" | "task-running" | "task-done" | "tasks-settled" | "chat-idle" | "task-question";
-export interface Step {
-  key: string;
+export type WaitFor = "reply" | "task-created" | "task-running" | "task-progress" | "task-done" | "task-stuck" | "tasks-settled" | "chat-idle" | "handed-off" | "task-question";
+interface Timing { key: string; waitFor?: WaitFor; after?: number }
+export interface SayStep extends Timing {
   say: string;
-  waitFor?: WaitFor;
-  after?: number;
   answersTaskQuestion?: boolean;
   replyTo?: string;
   replyToAnswerOf?: string;
   file?: { name: string; text: string };
   restartFirst?: boolean;
 }
+export interface PassStep extends Timing { passMinutes: number; person: "here" | "away" }
+export interface ReturnStep extends Timing { returns: true }
+export interface MorningCheckStep extends Timing { morningCheck: true }
+export type Step = SayStep | PassStep | ReturnStep | MorningCheckStep;
+export interface PastTask { title: string; description: string; notes: string[]; daysAgo: number }
 export interface Scenario {
   id: string;
   title: string;
@@ -91,6 +105,9 @@ export interface Scenario {
   startWithoutAsking: boolean;
   reportsWithheld?: boolean;
   needsRestart?: boolean;
+  needsClock?: boolean;
+  history?: PastTask[];
+  routines?: { title: string; description: string }[];
   checks: (trace: Trace) => Check[];
   expects?: Record<string, string>;
 }

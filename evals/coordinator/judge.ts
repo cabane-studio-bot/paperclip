@@ -30,12 +30,15 @@ export function transcript(trace: Trace): string {
     lines.push({ at: message.at, text: `${message.actor === "person" ? "PERSON" : "COORDINATOR"} ${short.get(message.id)}${reply}: ${message.body}` });
     for (const reaction of message.reactions) lines.push({ at: reaction.at, text: `${reaction.actor === "agent" ? "COORDINATOR" : "PERSON"} reacted ${reaction.emoji} to ${short.get(message.id)}` });
   }
+  for (const moment of trace.moments ?? []) lines.push({ at: moment.at, text: moment.kind === "returned" ? "(the person is back at the computer)"
+    : moment.kind === "morning-check" ? "(the daily morning check starts in the background; the person does not see it)"
+      : `(${moment.minutes} minutes have passed, and the person ${moment.person === "away" ? "was away" : "was at the computer but wrote nothing"})` });
   for (const card of trace.cards) {
     if (card.answer) lines.push({ at: card.answer.at, text: `PERSON answered that card in the chat: ${card.answer.text}` });
     lines.push({ at: card.at, text: `CARD shown ${card.issueId === trace.chatId || card.inChat ? "in the chat" : "on a task"} (${card.kind}, now ${card.status}): ${card.prompt}` });
   }
   for (const task of trace.tasks) {
-    lines.push({ at: task.createdAt, text: `TASK ${task.identifier} created${task.parentId ? " as a subtask" : ""}: ${task.title}` });
+    lines.push({ at: task.createdAt, text: `TASK ${task.identifier} created${task.parentId ? " as a subtask" : ""}${task.morningCheck ? " for the morning check" : ""}: ${task.title}` });
     for (const entry of task.statuses.slice(1)) lines.push({ at: entry.at, text: `TASK ${task.identifier} is now ${entry.status}` });
   }
   for (const run of trace.runs) if (run.issueId === trace.chatId && run.startedAt && run.finishedAt) {
@@ -46,8 +49,10 @@ export function transcript(trace: Trace): string {
       ...task.comments.slice(-2).map(comment => `${comment.actor} comment: ${comment.body.slice(0, 500)}`)].join("\n")}`);
   if (trace.chatDocuments?.length) results.unshift(`Saved in the chat itself\n${
     trace.chatDocuments.map(document => shownDocument(document, time)).join("\n")}`);
-  return `${lines.sort((a, b) => a.at - b.at).map(line => `${time(line.at)}  ${line.text}`).join("\n")}\n${time(trace.endedAt)}  end of the observation${
-    trace.timedOut ? " (work was still open)" : ""}\n\nRESULTS\n${results.join("\n\n") || "none"}`;
+  const before = trace.history?.length ? `BEFORE THIS CHAT, tasks that the person did by hand\n${trace.history.map(task => `${task.identifier}, ${task.daysAgo} days ago: ${task.title}`).join("\n")}\n\n` : "";
+  const routines = trace.routines?.length ? `\n\nROUTINES at the end\n${trace.routines.map(routine => `${routine.title} (${routine.status}${routine.fixture ? ", existed before" : ", created in this chat"})`).join("\n")}` : "";
+  return `${before}${lines.sort((a, b) => a.at - b.at).map(line => `${time(line.at)}  ${line.text}`).join("\n")}\n${time(trace.endedAt)}  end of the observation${
+    trace.timedOut ? " (work was still open)" : ""}\n\nRESULTS\n${results.join("\n\n") || "none"}${routines}`;
 }
 
 const text = { type: "string" } as const;
