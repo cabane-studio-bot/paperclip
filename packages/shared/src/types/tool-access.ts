@@ -127,6 +127,15 @@ export interface ToolRedactedValueSummary {
   redactedFields?: string[];
   artifactId?: string | null;
   contentDeletedAt?: string;
+  structuredDetails?: {
+    targetLabel: string | null;
+    targetSecondary: string | null;
+    targetUrl: string | null;
+    rationale: string | null;
+    contentPreview: { label: string; value: string } | null;
+    parameters: Array<{ label: string; value: string; rawKey: string; isContentBlock?: boolean }>;
+    diffFields: Array<{ label: string; rawKey: string; before: string | null; after: string | null }>;
+  } | null;
 }
 
 export type VercelConnectPrincipalMode = "app" | "user";
@@ -1284,6 +1293,7 @@ export interface ToolActionRequestListItem {
   connectionId: string | null;
   connectionName: string | null;
   applicationName: string | null;
+  brandKey?: string | null;
   riskLevel: ToolRiskLevel | null;
   requestedByAgentId: string | null;
   requestedByAgent?: ToolActionRequestAgentSummary | null;

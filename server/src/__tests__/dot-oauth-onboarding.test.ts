@@ -4,9 +4,9 @@ import path from "node:path";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import express from "express";
 import request from "supertest";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { createDb, activityLog, authUsers, channels, companies, companyMemberships, agents, agentAccessMembers, dotAgentBindings, dotMailboxItems, heartbeatRuns, instanceSettings, issues, mcpEventSubscriptions, mcpOauthClientMirrorState, mcpOauthDeviceRequests, mcpOauthGrants, mcpOauthRequests, mcpOauthTokens, plugins, teamMembers, teams } from "@paperclipai/db";
+import { createDb, activityLog, authUsers, channels, companies, companyMemberships, agents, agentAccessMembers, dotAgentBindings, dotMailboxItems, dotRunnerAssignments, grokBotDispatches, grokBotRoutines, heartbeatRuns, instanceSettings, issues, mcpEventSubscriptions, mcpOauthClientMirrorState, mcpOauthDeviceRequests, mcpOauthGrants, mcpOauthRequests, mcpOauthTokens, plugins, teamMembers, teams } from "@paperclipai/db";
 import { startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { meterDatabaseStatements } from "./helpers/database-statement-meter.js";
 import { createPublicMcpOAuth, publicMcpConfig, hashMcpSecret, DEVICE_GRANT } from "../services/public-mcp/oauth.js";
@@ -82,6 +82,259 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
   async function connect(f: Awaited<ReturnType<typeof fixture>>) {
     return exchange(f, await f.oauth.consentDotPairing(f.id, f.pairing.pairingCode));
   }
+
+  const namedAgentRequestPath = (id: string) => `/api/dot-mcp/requests/${id}`;
+
+  function consentBrowser(f: Awaited<ReturnType<typeof fixture>>) {
+    const personal = createPublicMcpOAuth(db, { ...f.oauth.config, resource: config.origin + "/mcp/paperclip" });
+    const browserOrigin = f.oauth.config.authorizationOrigin ?? config.origin;
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => {
+      const userId = req.get("X-Test-Operator");
+      req.actor = userId ? { type: "board", source: "session", userId } : { type: "none" };
+      next();
+    });
+    app.use(publicMcpIngressRoutes(f.oauth, vi.fn()));
+    app.use("/api", publicMcpManagementRoutes(personal, f.oauth));
+    const http = request(app);
+    return {
+      http,
+      targets: (id: string, userId = f.userId, companyId = f.company.id) => http.get(namedAgentRequestPath(id) + "/agent-targets")
+        .set("X-Test-Operator", userId).query({ companyId }),
+      consent: (id: string, input: Record<string, unknown>, userId = f.userId) => http.post(namedAgentRequestPath(id) + "/agent-consent")
+        .set("X-Test-Operator", userId).set("Origin", browserOrigin).send(input),
+      token: (consent: { redirectUrl: string }, verifier = f.verifier, clientId = f.client.client_id) => http.post("/mcp/runner/oauth/token")
+        .type("form").send({ grant_type: "authorization_code", client_id: clientId,
+          redirect_uri: f.input.redirect_uri, resource: config.resource, code: new URL(consent.redirectUrl).searchParams.get("code"), code_verifier: verifier }),
+    };
+  }
+
+  it.each(["openai_dot", "claude_duet", "grok_bot"] as const)("reconnects %s through signed-in consent on the same named agent", async provider => {
+    const f = await fixture("https://paperclip-browser.example:10000", "ready", provider);
+    const previous = await connect(f);
+    const previousPrincipal = await f.oauth.authenticate(previous.access_token);
+    const browser = consentBrowser(f);
+    const authorization = await browser.http.get("/mcp/runner/oauth/authorize").query({ ...f.input, state: "provider-state" }).expect(303);
+    const location = new URL(authorization.headers.location);
+    expect(location.origin).toBe(f.oauth.config.authorizationOrigin);
+    expect(location.pathname).toMatch(/^\/dot-connect\/pcmcp_request_[A-Za-z0-9_-]{43}$/);
+    const id = location.pathname.split("/").at(-1)!;
+    await browser.http.get(namedAgentRequestPath(id) + "/agent-targets").query({ companyId: f.company.id }).expect(401);
+    const targets = await browser.targets(id).expect(200);
+    expect(targets.headers["cache-control"]).toBe("no-store");
+    expect(targets.body).toEqual([expect.objectContaining({
+      bindingId: f.pairing.bindingId, generation: expect.any(Number), agentId: f.agent.id, agentName: f.agent.name,
+      providerKind: provider, intent: "reconnect", permissions: expect.any(String), accessDuration: expect.any(String),
+    })]);
+    const { bindingId, generation } = targets.body[0];
+    const approval = await browser.consent(id, { decision: "approve", companyId: f.company.id, bindingId, generation }).expect(200);
+    const callbackUrl = new URL(approval.body.redirectUrl);
+    expect(`${callbackUrl.origin}${callbackUrl.pathname}`).toBe(f.input.redirect_uri);
+    expect(callbackUrl.searchParams.get("state")).toBe("provider-state");
+    await expect(f.oauth.authenticate(previous.access_token)).resolves.toMatchObject({ grant: { id: previousPrincipal.grant.id } });
+    await browser.token(approval.body, "x".repeat(43)).expect(400).expect(({ body }) => expect(body.error).toBe("invalid_grant"));
+    await expect(f.oauth.authenticate(previous.access_token)).resolves.toMatchObject({ grant: { id: previousPrincipal.grant.id } });
+
+    const tokens = await browser.token(approval.body).expect(200);
+    const repaired = await f.oauth.authenticate(tokens.body.access_token);
+    expect(repaired.actor).toMatchObject({ type: "agent", companyId: f.company.id, agentId: f.agent.id });
+    expect(repaired.grant.id).not.toBe(previousPrincipal.grant.id);
+    expect(repaired.grant.scopes).toEqual(["paperclip:agent", "offline_access"]);
+    await expect(f.oauth.authenticate(previous.access_token)).rejects.toMatchObject({ code: "invalid_token" });
+    const [binding] = await db.select().from(dotAgentBindings).where(eq(dotAgentBindings.id, bindingId));
+    expect(binding).toMatchObject({ companyId: f.company.id, agentId: f.agent.id, grantId: repaired.grant.id, generation: generation + 1 });
+    await browser.token(approval.body).expect(400);
+    await expect(f.oauth.authenticate(tokens.body.access_token)).resolves.toMatchObject({ grant: { id: repaired.grant.id } });
+  });
+
+  it.each(["openai_dot", "claude_duet", "grok_bot"] as const)("makes a signed-in first pairing usable for %s at token exchange", async provider => {
+    const f = await fixture(undefined, "ready", provider);
+    const browser = consentBrowser(f);
+    const shortRequest = await f.begin({ scope: "paperclip:agent" });
+    const renewable = provider !== "openai_dot";
+    const id = renewable ? f.id : shortRequest;
+    const targets = await browser.targets(id).expect(200);
+    expect(targets.body).toEqual([expect.objectContaining({
+      bindingId: f.pairing.bindingId, generation: expect.any(Number), agentId: f.agent.id, providerKind: provider, intent: "connect",
+    })]);
+    const { bindingId, generation } = targets.body[0];
+    const selection = { decision: "approve", companyId: f.company.id, bindingId, generation };
+    if (renewable) {
+      await browser.consent(shortRequest, selection).expect(400)
+        .expect(({ body }) => expect(body.error).toBe("invalid_scope"));
+    }
+    const approval = await browser.consent(id, selection).expect(200);
+    const [pending] = await db.select().from(dotAgentBindings).where(eq(dotAgentBindings.id, bindingId));
+    expect(pending).toMatchObject({ grantId: null, status: "pairing", pairingCodeHash: expect.any(String) });
+
+    const tokens = await browser.token(approval.body).expect(200);
+    await expect(f.oauth.authenticate(tokens.body.access_token)).resolves.toMatchObject({ actor: { type: "agent", agentId: f.agent.id },
+      grant: { scopes: renewable ? ["paperclip:agent", "offline_access"] : ["paperclip:agent"] } });
+    if (renewable) expect(tokens.body.refresh_token).toEqual(expect.any(String));
+    else expect(tokens.body.refresh_token).toBeUndefined();
+    const [bound] = await db.select().from(dotAgentBindings).where(eq(dotAgentBindings.id, bindingId));
+    expect(bound).toMatchObject({ status: "connected", pairingCodeHash: null, pairingExpiresAt: null });
+    const [agent] = await db.select({ config: agents.adapterConfig }).from(agents).where(eq(agents.id, f.agent.id));
+    expect(agent?.config).toMatchObject({ provider, [provider === "openai_dot" ? "dotBindingId" : "externalBindingId"]: bindingId });
+    await expect(f.oauth.consentDotPairing(await f.begin(), f.pairing.pairingCode)).rejects.toMatchObject({ code: "invalid_grant" });
+  });
+
+  it("expires a first pairing for both pending review and staged signed-in consent", async () => {
+    const f = await fixture();
+    const browser = consentBrowser(f);
+    const unapprovedId = await f.begin();
+    const { body: [target] } = await browser.targets(f.id).expect(200);
+    const selection = { decision: "approve", companyId: f.company.id, bindingId: target.bindingId, generation: target.generation };
+    const staged = await browser.consent(f.id, selection).expect(200);
+    await db.update(dotAgentBindings).set({ pairingExpiresAt: new Date(0) }).where(eq(dotAgentBindings.id, target.bindingId));
+
+    const targets = await browser.targets(unapprovedId).expect(200);
+    const approval = await browser.consent(unapprovedId, selection);
+    const exchange = await browser.token(staged.body);
+    expect(targets.body).toEqual([]);
+    expect(approval).toMatchObject({ status: 409, body: { error: "invalid_grant" } });
+    expect(exchange).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+    const [binding] = await db.select().from(dotAgentBindings).where(eq(dotAgentBindings.id, target.bindingId));
+    expect(binding).toMatchObject({ status: "pairing", grantId: null });
+  });
+
+  it.each(["pending verification", "uncertain verification", "uncertain work delivery", "work recovery hold"] as const)("retires the old Grok verification on reconnect (%s)", async startingState => {
+    const previousKey = process.env.PAPERCLIP_SECRETS_MASTER_KEY;
+    process.env.PAPERCLIP_SECRETS_MASTER_KEY = randomBytes(32).toString("base64");
+    try {
+      const f = await fixture(undefined, "ready", "grok_bot");
+      const previous = await f.oauth.authenticate((await connect(f)).access_token);
+      const scope = { companyId: f.company.id, agentId: f.agent.id, bindingId: f.pairing.bindingId };
+      const deliver = vi.fn<NonNullable<Parameters<typeof grokRoutineService>[1]>>()
+        .mockResolvedValue({ delivery: "accepted", httpStatus: 200 });
+      const uncertainWork = startingState === "uncertain work delivery";
+      const uncertain = startingState === "uncertain verification" || uncertainWork;
+      if (uncertain) deliver.mockResolvedValueOnce({ delivery: "unknown", httpStatus: null });
+      const routines = grokRoutineService(db, deliver);
+      await routines.configure({ ...scope, operatorId: f.userId, expectedRevision: 0, botName: "Synthetic Grok",
+        webhookUrl: "https://bot.example.test/routine", webhookKey: "synthetic-key" });
+      const workWake = await routines.reserve({ ...scope, sourceEventId: randomUUID(), kind: "mailbox_updated" });
+      const verify = () => routines.reserve({ ...scope, sourceEventId: randomUUID(), kind: "verify" });
+      const oldCheck = await verify();
+      await expect(routines.send(scope.companyId, scope.agentId, oldCheck.id)).resolves.toMatchObject({
+        lastExchange: { id: oldCheck.id, status: uncertain ? "unknown" : "accepted" }, recoveryNeeded: uncertain,
+      });
+      await expect(verify()).rejects.toThrow(uncertain ? "Inspect and recover remote work" : "Verification already has an outstanding delivery");
+      const heldSession = startingState === "work recovery hold";
+      if (heldSession) await db.update(grokBotRoutines).set({ recoveryRequiredAt: new Date(), recoveryReason: "work_session" })
+        .where(eq(grokBotRoutines.id, oldCheck.routineId));
+      if (uncertainWork) {
+        const [run] = await db.insert(heartbeatRuns).values({ companyId: scope.companyId, agentId: scope.agentId, status: "cancelled" }).returning();
+        const [assignment] = await db.insert(dotRunnerAssignments).values({ ...scope, bindingGeneration: oldCheck.bindingGeneration,
+          runId: run!.id, normalizedSessionId: "ended-session", turnId: "ended-turn", controllerGeneration: 1, catalogDigest: "fixture",
+          status: "fenced", projection: {}, acceptBy: new Date(0), expiresAt: new Date(0) }).returning();
+        await db.update(grokBotDispatches).set({ assignmentId: assignment!.id, status: "unknown" }).where(eq(grokBotDispatches.id, workWake.id));
+      }
+
+      const id = await f.begin();
+      const browser = consentBrowser(f);
+      const { body: [target] } = await browser.targets(id).expect(200);
+      const staged = await browser.consent(id, { decision: "approve", companyId: scope.companyId,
+        bindingId: target.bindingId, generation: target.generation }).expect(200);
+      const tokens = await browser.token(staged.body).expect(200);
+      const principal = await f.oauth.authenticate(tokens.body.access_token);
+      const [retired] = await db.select().from(grokBotDispatches).where(eq(grokBotDispatches.id, oldCheck.id));
+      expect(retired).toMatchObject({ status: "cancelled", grantId: previous.grant.id, bindingGeneration: target.generation });
+      const [preserved] = await db.select().from(grokBotDispatches).where(eq(grokBotDispatches.id, workWake.id));
+      expect(preserved).toMatchObject({ kind: "mailbox_updated", status: uncertainWork ? "unknown" : "prepared", grantId: previous.grant.id });
+      const [routine] = await db.select().from(grokBotRoutines).where(eq(grokBotRoutines.id, oldCheck.routineId));
+      if (heldSession || uncertainWork) {
+        expect(routine).toMatchObject({ recoveryRequiredAt: expect.any(Date), recoveryReason: heldSession ? "work_session" : "dispatch" });
+        await expect(routines.state(scope.companyId, scope.agentId, scope.bindingId)).resolves.toMatchObject({ recoveryNeeded: true });
+        await expect(verify()).rejects.toThrow("Inspect and recover remote work");
+      } else {
+        expect(routine).toMatchObject({ recoveryRequiredAt: null, recoveryReason: null });
+        const next = await verify();
+        expect(next).toMatchObject({ routineId: oldCheck.routineId, routineRevision: oldCheck.routineRevision,
+          bindingGeneration: target.generation + 1, grantId: principal.grant.id });
+        await routines.send(scope.companyId, scope.agentId, next.id);
+        await routines.acknowledge(principal, { correlationId: next.id, bindingId: scope.bindingId,
+          bindingGeneration: next.bindingGeneration, challenge: String(next.payload.challenge) });
+        await expect(routines.state(scope.companyId, scope.agentId, scope.bindingId)).resolves.toMatchObject({ verified: true });
+      }
+    } finally {
+      if (previousKey === undefined) delete process.env.PAPERCLIP_SECRETS_MASTER_KEY;
+      else process.env.PAPERCLIP_SECRETS_MASTER_KEY = previousKey;
+    }
+  });
+
+  it("keeps the old grant through denial and active work and exchanges a binding generation only once", async () => {
+    const f = await fixture();
+    const oldTokens = await connect(f);
+    const sibling = await fixture();
+    const oldGrant = await f.oauth.authenticate(oldTokens.access_token);
+    const siblingGrant = await sibling.oauth.authenticate((await connect(sibling)).access_token);
+    const subscription = (connection: typeof f, principal: typeof oldGrant) => ({
+      id: randomUUID(), companyId: connection.company.id, grantId: principal.grant.id, bindingId: connection.pairing.bindingId,
+      name: "paperclip.dot.mailbox_updated", arguments: {}, deliveryMaterial: {}, verifiedAt: new Date(), expiresAt: new Date(Date.now() + 60_000),
+    });
+    const oldSubscription = subscription(f, oldGrant);
+    const siblingSubscription = subscription(sibling, siblingGrant);
+    await db.insert(mcpEventSubscriptions).values([oldSubscription, siblingSubscription]);
+    const subscriptions = () => db.select({ id: mcpEventSubscriptions.id }).from(mcpEventSubscriptions)
+      .where(inArray(mcpEventSubscriptions.id, [oldSubscription.id, siblingSubscription.id]));
+    const browser = consentBrowser(f);
+    const cancelId = await f.begin({ state: "cancel-state" });
+    const denied = await browser.consent(cancelId, { decision: "deny" }).expect(200);
+    expect(Object.fromEntries(new URL(denied.body.redirectUrl).searchParams)).toMatchObject({ error: "access_denied", state: "cancel-state" });
+    await expect(f.oauth.authenticate(oldTokens.access_token)).resolves.toMatchObject({ actor: { agentId: f.agent.id } });
+
+    const newClient = await f.oauth.register({ client_name: "Dot", redirect_uris: [f.input.redirect_uri] }, randomUUID());
+    const [leftId, rightId] = await Promise.all([f.begin({ client_id: newClient.client_id }), f.begin({ client_id: newClient.client_id })]);
+    const choices = await browser.targets(leftId).expect(200);
+    const { bindingId, generation } = choices.body[0];
+    const selection = { decision: "approve", companyId: f.company.id, bindingId, generation };
+    const [left, right] = await Promise.all([browser.consent(leftId, selection).expect(200), browser.consent(rightId, selection).expect(200)]);
+    const [run] = await db.insert(heartbeatRuns).values({ companyId: f.company.id, agentId: f.agent.id, status: "running" }).returning();
+    await browser.token(left.body, f.verifier, newClient.client_id).expect(409)
+      .expect(({ body }) => expect(body.error).toBe("temporarily_unavailable"));
+    await expect(f.oauth.authenticate(oldTokens.access_token)).resolves.toMatchObject({ actor: { agentId: f.agent.id } });
+    expect(await subscriptions()).toHaveLength(2);
+    await db.update(heartbeatRuns).set({ status: "succeeded", finishedAt: new Date() }).where(eq(heartbeatRuns.id, run!.id));
+
+    const exchanges = await Promise.all([browser.token(left.body, f.verifier, newClient.client_id), browser.token(right.body, f.verifier, newClient.client_id)]);
+    expect(exchanges.map(result => result.status).sort((a, b) => a - b)).toEqual([200, 400]);
+    expect(exchanges.find(result => result.status === 400)?.body.error).toBe("invalid_grant");
+    const winner = exchanges.find(result => result.status === 200)!;
+    await expect(f.oauth.authenticate(winner.body.access_token)).resolves.toMatchObject({ grant: { clientId: newClient.client_id }, actor: { agentId: f.agent.id } });
+    await expect(f.oauth.authenticate(oldTokens.access_token)).rejects.toMatchObject({ code: "invalid_token" });
+    expect(await subscriptions()).toEqual([{ id: siblingSubscription.id }]);
+    const current = await browser.targets(await f.begin()).expect(200);
+    expect(current.body).toEqual([expect.objectContaining({ bindingId, generation: generation + 1 })]);
+  });
+
+  it("scopes named-agent approval to the operator and request company and rechecks membership at exchange", async () => {
+    const f = await fixture();
+    const other = await fixture();
+    await db.insert(companyMemberships).values([
+      { companyId: f.company.id, principalType: "user", principalId: other.userId, membershipRole: "owner", status: "active" },
+      { companyId: other.company.id, principalType: "user", principalId: f.userId, membershipRole: "owner", status: "active" },
+    ]);
+    const oldTokens = await connect(f);
+    const id = await f.begin({ company_id: f.company.id });
+    const browser = consentBrowser(f);
+    const ownerTargets = await browser.targets(id).expect(200);
+    const { bindingId, generation } = ownerTargets.body[0];
+    const target = { decision: "approve", companyId: f.company.id, bindingId, generation };
+    expect((await browser.targets(id, other.userId).expect(200)).body).toEqual([]);
+    await browser.consent(id, target, other.userId).expect(409);
+    await browser.consent(id, { ...target, companyId: other.company.id }).expect(409);
+    await browser.http.post(namedAgentRequestPath(id) + "/agent-consent")
+      .set("X-Test-Operator", f.userId).set("Origin", "https://other.example").send(target).expect(403);
+
+    const approval = await browser.consent(id, target).expect(200);
+    const membership = and(eq(companyMemberships.companyId, f.company.id), eq(companyMemberships.principalId, f.userId));
+    await db.update(companyMemberships).set({ status: "inactive" }).where(membership);
+    await browser.token(approval.body).expect(400);
+    await db.update(companyMemberships).set({ status: "active" }).where(membership);
+    await expect(f.oauth.authenticate(oldTokens.access_token)).resolves.toMatchObject({ actor: { agentId: f.agent.id } });
+  });
 
   it.each(["private", "lost configuration access"])("rechecks Duet operator access at consent after a valid preview (%s)", async change => {
     const f = await fixture(undefined, "ready", "claude_duet");
@@ -846,6 +1099,7 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
     const readAgent = async () => (await db.select().from(agents).where(eq(agents.id, f.agent.id)))[0];
     await db.update(agents).set({ lifecycleOperation: lifecycle }).where(eq(agents.id, f.agent.id));
     await expect(broker.confirmChallenge(principal, "invalid-test-challenge")).rejects.toThrow("does not match");
+    expect(await broker.capabilities(principal)).not.toHaveProperty("setup");
     expect((await readAgent())?.lifecycleOperation).toMatchObject({ retryAt });
     let committed = false;
     const publicationCommitStates: boolean[] = [];
@@ -882,8 +1136,12 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
     expect((await readAgent())?.lifecycleOperation).toMatchObject({ retryAt });
     expect(await broker.capabilities(principal)).toMatchObject({
       ready: false,
+      setup: { status: "connection_verified", instruction: expect.stringContaining("finishing the agent setup") },
       toolUsageInstructions: expect.stringMatching(/follow_up.*get_task_history/),
     });
+    await db.update(agents).set({ lifecycleOperation: { ...lifecycle, retryRequired: true } }).where(eq(agents.id, f.agent.id));
+    expect(await broker.capabilities(principal)).toMatchObject({ ready: false,
+      setup: { status: "connection_verified", instruction: expect.stringContaining("could not finish preparing the agent") } });
     await expect(broker.tasks(principal)).rejects.toThrow("authority");
     await expect(broker.snapshot(f.company.id, f.agent.id, f.pairing.bindingId)).rejects.toThrow("authority");
     await db.update(agents).set({ lifecycleState: "paused" }).where(eq(agents.id, f.agent.id));
@@ -1180,13 +1438,24 @@ describe("Dot onboarding with an operator-issued pairing capability", () => {
     const client = await personal.register({ client_name: "Personal", redirect_uris: [callback], grant_types: ["authorization_code"] }, randomUUID());
     const id = (await personal.authorize({ ...f.input, client_id: client.client_id, resource: config.origin + "/mcp/paperclip", scope: "paperclip:read" })).split("/").at(-1)!;
     const app = express(); app.use(express.json());
-    app.use((req, _res, next) => { req.actor = { type: "none" }; next(); });
+    app.use((req, _res, next) => { req.actor = { type: "board", source: "session", userId: f.userId }; next(); });
     app.use("/api", publicMcpManagementRoutes(personal, f.oauth));
     expect((await request(app).get(`/api/dot-mcp/requests/${id}`)).status).toBe(404);
     for (const suffix of ["", "/preview"]) {
       expect((await request(app).post(`/api/dot-mcp/requests/${id}/dot-pairing${suffix}`).set("Origin", config.origin).send({ pairingCode: f.pairing.pairingCode })).status).toBe(404);
     }
-    expect((await request(app).get(`/api/mcp/requests/${id}`)).status).toBe(200);
+    await request(app).get(namedAgentRequestPath(id) + "/agent-targets").query({ companyId: f.company.id }).expect(404);
+    await request(app).post(namedAgentRequestPath(id) + "/agent-consent").set("Origin", config.origin)
+      .send({ decision: "approve", companyId: f.company.id, bindingId: f.pairing.bindingId, generation: 1 }).expect(404);
+    const description = await request(app).get(`/api/mcp/requests/${id}`).expect(200);
+    expect(description.body).toMatchObject({ agentConnection: false, requiresSignIn: false });
+    const consent = await request(app).post(`/api/mcp/requests/${id}/consent`).set("Origin", config.origin)
+      .send({ decision: "approve", companyId: f.company.id, allowWrites: false }).expect(200);
+    const tokens = await personal.token({ grant_type: "authorization_code", client_id: client.client_id, redirect_uri: callback,
+      resource: personal.config.resource, code: new URL(consent.body.redirectUrl).searchParams.get("code"), code_verifier: f.verifier });
+    await expect(personal.authenticate(tokens.access_token)).resolves.toMatchObject({
+      actor: { type: "board", userId: f.userId, companyIds: [f.company.id] }, grant: { purpose: "personal", agentId: null },
+    });
   });
   it.each(["expired-code", "expired-request", "revoked", "paused", "viewer", "wrong-company", "dot-disabled"])("rejects %s without creating a grant", async failure => {
     const f = await fixture();

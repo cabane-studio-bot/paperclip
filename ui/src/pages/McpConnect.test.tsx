@@ -4,12 +4,14 @@ import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { McpAgentConnectionTarget } from "@paperclipai/shared";
 import { beforeEach, expect, it, vi } from "vitest";
 import { api } from "../api/client";
 import { McpConnectPage, McpDevicePage } from "./McpConnect";
 import { isBlockedFromReplay } from "@/lib/analytics/replay-recording.test-utils";
 
 const route = vi.hoisted(() => ({ id: "request-one", companyId: null as string | null, unavailable: false, canWrite: true, requestedWrite: true, requestedConfigure: false, agentConnection: false, requiresSignIn: false, clientName: "Assistant", clientOrigin: null as string | null, setupUrl: "https://my.paperclip.app/orgs/new", reverseCompanies: false, hideFirst: false }));
+const targetsByCompany = vi.hoisted(() => new Map<string, McpAgentConnectionTarget[]>());
 vi.mock("@/lib/router", () => ({
   useParams: () => ({ id: route.id }),
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>,
@@ -18,28 +20,33 @@ vi.mock("@/components/CompanyPatternIcon", () => ({
   CompanyPatternIcon: ({ companyName, logoUrl }: { companyName: string; logoUrl?: string | null }) => <img alt={`${companyName} logo`} src={logoUrl ?? undefined} />,
 }));
 vi.mock("../api/client", () => ({ api: {
-  get: vi.fn(async () => ({
-    id: route.id, clientName: route.clientName, clientOrigin: route.clientOrigin, redirectOrigin: "https://assistant.example.test",
-    requestedWrite: route.requestedWrite, requestedConfigure: route.requestedConfigure, agentConnection: route.agentConnection, offlineAccess: true, requiresSignIn: route.requiresSignIn, requestedCompanyId: route.companyId,
-    companies: route.unavailable ? [] : [
-      { id: route.companyId ?? "company-one", name: "Acme Research", logoUrl: "/api/assets/acme-logo/content", canWrite: route.canWrite },
-      ...(!route.companyId ? [{ id: "company-two", name: "Design Partners", logoUrl: null, canWrite: true }] : []),
-    ].filter(item => !route.hideFirst || item.id !== "company-one").sort((a, b) => route.reverseCompanies ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)), setupUrl: route.setupUrl,
-  })),
+  get: vi.fn(async (path: string) => {
+    const url = new URL(path, "https://paperclip.example.test");
+    if (url.pathname.endsWith("/agent-targets")) return targetsByCompany.get(url.searchParams.get("companyId") ?? "") ?? [];
+    return {
+      id: route.id, clientName: route.clientName, clientOrigin: route.clientOrigin, redirectOrigin: "https://assistant.example.test",
+      requestedWrite: route.requestedWrite, requestedConfigure: route.requestedConfigure, agentConnection: route.agentConnection, offlineAccess: true, requiresSignIn: route.requiresSignIn, requestedCompanyId: route.companyId,
+      companies: route.unavailable ? [] : [
+        { id: route.companyId ?? "company-one", name: "Acme Research", logoUrl: "/api/assets/acme-logo/content", canWrite: route.canWrite },
+        ...(!route.companyId ? [{ id: "company-two", name: "Design Partners", logoUrl: null, canWrite: true }] : []),
+      ].filter(item => !route.hideFirst || item.id !== "company-one").sort((a, b) => route.reverseCompanies ? b.id.localeCompare(a.id) : a.id.localeCompare(b.id)), setupUrl: route.setupUrl,
+    };
+  }),
   post: vi.fn(() => new Promise(() => {})),
 } }));
 
 beforeEach(() => {
   Object.assign(route, { id: "request-one", companyId: null, unavailable: false, canWrite: true, requestedWrite: true, requestedConfigure: false, agentConnection: false, requiresSignIn: false, clientName: "Assistant", clientOrigin: null, setupUrl: "https://my.paperclip.app/orgs/new", reverseCompanies: false, hideFirst: false });
+  targetsByCompany.clear();
   vi.clearAllMocks();
 });
 
-function setup(device = false, agentPairingOnly = false) {
+function setup(device = false, agentPairingOnly = false, agentSignedInReview = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const render = () => flushSync(() => root.render(<QueryClientProvider client={client}>{device ? <McpDevicePage initialCode="MIST-YPED" /> : <McpConnectPage agentPairingOnly={agentPairingOnly} />}</QueryClientProvider>));
+  const render = () => flushSync(() => root.render(<QueryClientProvider client={client}>{device ? <McpDevicePage initialCode="MIST-YPED" /> : <McpConnectPage agentPairingOnly={agentPairingOnly} agentSignedInReview={agentSignedInReview} />}</QueryClientProvider>));
   render();
   return {
     client, container, render,
@@ -48,6 +55,100 @@ function setup(device = false, agentPairingOnly = false) {
     cleanup: () => { flushSync(() => root.unmount()); container.remove(); client.clear(); },
   };
 }
+
+function findButton(container: HTMLElement, name: string) {
+  return [...container.querySelectorAll("button")].find((button) => button.textContent === name);
+}
+
+async function openPairingCode(container: HTMLElement) {
+  await vi.waitFor(() => expect(findButton(container, "Use a pairing code")).toBeDefined());
+  flushSync(() => findButton(container, "Use a pairing code")!.click());
+}
+
+it("offers a Paperclip review link and a separate pairing-code action on the public agent request", async () => {
+  Object.assign(route, { agentConnection: true, requiresSignIn: true });
+  const page = setup(false, true);
+  try {
+    await vi.waitFor(() => expect(page.container.querySelector('a[href="/dot-connect/request-one/review"]')?.textContent).toBe("Continue with Paperclip"));
+    expect(page.container.querySelector("#dot-pairing-code")).toBeNull();
+    expect(api.get).toHaveBeenCalledTimes(1);
+    await openPairingCode(page.container);
+    expect(page.container.querySelector<HTMLInputElement>("#dot-pairing-code")?.type).toBe("password");
+    flushSync(() => findButton(page.container, "Back")!.click());
+    expect(page.container.querySelector("#dot-pairing-code")).toBeNull();
+  } finally { page.cleanup(); }
+});
+
+it("returns to the same review after sign-in on an authenticated instance", async () => {
+  Object.assign(route, { agentConnection: true, requiresSignIn: true });
+  const page = setup(false, true, true);
+  try {
+    await vi.waitFor(() => expect(page.container.querySelector('a[href^="/auth?"]')?.textContent).toBe("Sign in to Paperclip"));
+    const signIn = new URL(page.container.querySelector<HTMLAnchorElement>('a[href^="/auth?"]')!.href);
+    expect(signIn.searchParams.get("next")).toBe("/dot-connect/request-one/review");
+    expect(api.get).toHaveBeenCalledOnce();
+    expect(api.get).toHaveBeenCalledWith("/mcp/requests/request-one", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+  } finally { page.cleanup(); }
+});
+
+it.each([
+  { providerKind: "openai_dot", intent: "reconnect", label: "Reconnect Dot" },
+  { providerKind: "claude_duet", intent: "connect", label: "Connect Dot" },
+  { providerKind: "grok_bot", intent: "reconnect", label: "Reconnect Dot" },
+] as const)("approves the selected $providerKind target without a pairing code", async ({ providerKind, intent, label }) => {
+  Object.assign(route, { agentConnection: true, companyId: "company-one" });
+  targetsByCompany.set("company-one", [{
+    bindingId: "binding-one", generation: 7, agentId: "agent-one", agentName: "Dot", providerKind, intent,
+    permissions: "Work as this agent", accessDuration: "Ongoing until revoked",
+  }]);
+  const page = setup(false, true, true);
+  try {
+    await vi.waitFor(() => expect(page.container.querySelector('select[aria-label="Agent"]')).not.toBeNull());
+    expect(page.container.querySelector("#dot-pairing-code")).toBeNull();
+    expect(findButton(page.container, "Connect Dot agent")).toBeUndefined();
+    const agent = page.container.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+    expect(agent.value).toBe("");
+    flushSync(() => {
+      agent.selectedIndex = 1;
+      agent.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(page.container.textContent).toContain("Work as this agent");
+    expect(page.container.textContent).toContain("Ongoing until revoked");
+    expect(api.post).not.toHaveBeenCalled();
+    flushSync(() => findButton(page.container, label)!.click());
+    await vi.waitFor(() => expect(api.post).toHaveBeenCalledWith("/dot-mcp/requests/request-one/agent-consent", {
+      decision: "approve", companyId: "company-one", bindingId: "binding-one", generation: 7,
+    }));
+  } finally { page.cleanup(); }
+});
+
+it("asks for a new selection when an approved target generation has changed", async () => {
+  Object.assign(route, { agentConnection: true, companyId: "company-one" });
+  const target: McpAgentConnectionTarget = {
+    bindingId: "binding-one", generation: 7, agentId: "agent-one", agentName: "Dot", providerKind: "openai_dot", intent: "reconnect",
+    permissions: "Work as this agent", accessDuration: "Ongoing until revoked",
+  };
+  targetsByCompany.set("company-one", [target]);
+  vi.mocked(api.post).mockImplementationOnce(async () => {
+    targetsByCompany.set("company-one", [{ ...target, generation: 8 }]);
+    throw apiError("The connection changed. Choose an agent again.", 409);
+  });
+  const page = setup(false, true, true);
+  try {
+    await vi.waitFor(() => expect(page.container.querySelector('select[aria-label="Agent"] option[value="binding-one:7"]')).not.toBeNull());
+    const agent = page.container.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+    flushSync(() => {
+      agent.selectedIndex = 1;
+      agent.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    flushSync(() => findButton(page.container, "Reconnect Dot")!.click());
+    await vi.waitFor(() => expect(page.container.querySelector('select[aria-label="Agent"] option[value="binding-one:8"]')).not.toBeNull());
+    expect(agent.value).toBe("");
+    expect(findButton(page.container, "Allow agent connection")?.disabled).toBe(true);
+    expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("The connection changed");
+    expect(api.post).toHaveBeenCalledOnce();
+  } finally { page.cleanup(); }
+});
 
 it("blocks the device code being confirmed from session replay", async () => {
   const page = setup(true);
@@ -75,6 +176,7 @@ it.each([false, true])("lets Dot use the operator pairing capability without sig
   vi.mocked(api.post).mockImplementationOnce(async () => ({ company: { id: "company-one", name: "Dot Test Drive" }, agent: { id: "agent-one", name: "Dot" }, permissions: "Assigned work only", accessDuration: "Ongoing until revoked", pairingExpiresAt: new Date(Date.now() + 60000).toISOString() }) as never);
   const page = setup(false, dedicated);
   try {
+    if (dedicated) await openPairingCode(page.container);
     await vi.waitFor(() => expect(page.container.querySelector("#dot-pairing-code")).not.toBeNull());
     const input = page.container.querySelector<HTMLInputElement>("#dot-pairing-code")!;
     expect(input.type).toBe("password");
@@ -333,6 +435,7 @@ it.each([
   { providerKind: "grok_bot", offlineAccess: false, requiresSignIn: false },
   { providerKind: "grok_bot", offlineAccess: true, requiresSignIn: false },
   { providerKind: "openai_dot", offlineAccess: false, requiresSignIn: false },
+  { providerKind: "openai_dot", offlineAccess: false, requiresSignIn: true },
 ] as const)("offers the right approval for $providerKind (ongoing access=$offlineAccess, signed out=$requiresSignIn)", async ({ providerKind, offlineAccess, requiresSignIn }) => {
   Object.assign(route, { agentConnection: true, requiresSignIn });
   vi.mocked(api.get).mockResolvedValueOnce({
@@ -349,6 +452,7 @@ it.each([
   const page = setup(false, true);
   const button = (name: string) => [...page.container.querySelectorAll("button")].find(button => button.textContent === name);
   try {
+    await openPairingCode(page.container);
     await vi.waitFor(() => expect(page.container.querySelector("#dot-pairing-code")).not.toBeNull());
     const input = page.container.querySelector<HTMLInputElement>("#dot-pairing-code")!;
     const pairingCode = "x".repeat(32);
@@ -368,10 +472,12 @@ it.each([
     if (providerKind !== "openai_dot") {
       expect(button("Connect Dot agent")).toBeUndefined();
       expect(button("Connect organization")).toBeUndefined();
-      if (requiresSignIn) expect(page.container.textContent).toContain("Close this tab to cancel");
-      else expect(button("Cancel")?.disabled).toBe(false);
+      expect(button("Back")?.disabled).toBe(false);
+    } else if (requiresSignIn) {
+      expect(page.container.textContent).toContain("lets you continue without signing in");
+      expect(page.container.querySelector('a[href*="/auth"]')).toBeNull();
     } else {
-      expect(button("Connect Dot agent")?.disabled).toBe(false);
+      expect(button("Connect Dot agent")).toBeUndefined();
     }
     if (needsOngoingAccess) {
       expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("offline_access");
@@ -394,6 +500,7 @@ it("shows the fixed Grok agent and authorizing person before granting a Cursor c
     pairingExpiresAt: new Date(Date.now() + 60_000).toISOString() }) as never);
   const page = setup(false, true);
   try {
+    await openPairingCode(page.container);
     await vi.waitFor(() => expect(page.container.querySelector("#dot-pairing-code")).not.toBeNull());
     const input = page.container.querySelector<HTMLInputElement>("#dot-pairing-code")!;
     const connect = [...page.container.querySelectorAll("button")].find(button => button.textContent === "Allow agent connection")!;

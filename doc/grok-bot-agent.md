@@ -31,11 +31,13 @@ those tokens even when both Grok Bot and Dot are off.
 Use **Agents → New agent → Invite external agent → Grok Bot** to set up the Bot.
 The first-company dashboard model wizard does not offer external agents. Name the agent
 and select its role and manager. Follow the connection instructions in Grok Bot.
-Approve the fixed Paperclip company and agent in the browser. Grok Bot needs
+On the Paperclip authorization page, choose **Continue with Paperclip**, then
+sign in and approve the named company and agent. Grok Bot needs
 ongoing access for future assignments. If the preview says the connection
 lasts only 15 minutes, restart OAuth in Grok Bot with both `paperclip:agent`
 and `offline_access`. Paperclip cannot extend an existing short-lived grant.
-Select **Copy code** and enter the one-use code only on the authorization page.
+To finish setup without signing in to that browser, choose **Use a pairing code**
+on the authorization page and enter the code from **Copy code** in setup.
 Opening setup in another tab keeps the original code valid. If you closed
 the original tab or lost the code, select **Replace pairing code**. This
 invalidates the previous code. Only the tab that issued the current code
@@ -54,6 +56,13 @@ Grok can accept a trigger without running the routine. [Grok routine triggers](h
 **Verify connection** sends a harmless challenge. Wait for both delivery and an
 authenticated reply before choosing **Done**. This creates no task. Use
 **Save & exit** to preserve unfinished setup.
+
+Only **Copy routine instructions** supplies text for the saved webhook routine.
+**Copy connection instructions** and **Copy tool refresh prompt** are separate
+one-time chat requests. In Grok Desktop **Activity**, long paragraphs in the
+saved routine can appear cut off. If a sentence looks incomplete, compare it
+with the full routine prompt in Paperclip. A shortened preview does not tell
+you which instructions Grok ran.
 
 Manage the Bot from its agent's **Runtime** settings. This shows connection
 health, routine configuration, and verification. Model selection, local paths,
@@ -247,6 +256,17 @@ For a mailbox wake, set `includeAssignment` to true when the tool supports it
 to request an inline offer. A verified direct message from the pairing operator
 can include a compact offer even when this field is omitted. Set it to false
 to request a receipt without the offer. The webhook carries only references.
+For a person's new chat message, Paperclip sends this wake when the run starts,
+before the offer exists. The acknowledgment then waits up to twelve seconds for
+that run to offer its work, so keep the call open. If the work is not ready in
+that time, `offerAvailable` is false and the run sends another wake when it has
+work to offer. Retries use the normal wake.
+If the run loses the task or starts stopping during the inbox lookup, the
+acknowledgment can succeed with `offerAvailable: false`. Stop without starting
+work, even if an earlier response included the assignment.
+A compact chat offer repeats the person's message in the short `currentMessage`
+field beside `replyCall`. Grok can cut the middle of a long tool result, so read
+`text` only when the answer needs earlier messages or other context.
 If only the ID is returned, use `paperclip_grok_read`. Accept offered work
 with `paperclip_grok_accept` unless the offer explicitly supports accepting
 and answering together. When the Runner is connected,
@@ -277,6 +297,10 @@ answer a self-contained text request from the pairing operator in one
 Follow its feedback instructions instead of making a separate inbox check.
 Acceptance, report and finish each keep a distinct stable request ID.
 The wake acknowledgment alone never accepts work.
+The Runner can mask a credential example in the conversation context, such as
+the sample header in an assigned chat connector guide. The compact offer then
+keeps the masked text. Any other difference from the saved execution input
+returns the full offer.
 
 For a complete direct wake, the fresh conversation history can show an
 earlier saved answer once. If the same run produced identical full text
@@ -311,8 +335,10 @@ call to continue. Stop when the finish succeeds. If an operation returns
 `unknown`, stop and reconcile that operation using its returned `requestId`.
 Do not replay an unknown operation.
 
-After a lost response, check the finish ID first. If no finish exists,
-repeat the identical call. A repeat of the short form without a feedback
+After a lost response, check the finish ID first. If operation status returns
+`operation_not_found` for that ID, repeat the identical call, including any
+correction and feedback receipt. A generic error cannot establish that the
+finish is missing. A repeat of the short form without a feedback
 receipt or cursor can also recover the recorded finish after settlement
 when all three operations match. After a definitive report rejection,
 use the separately accepted report flow with a new report ID. Never
@@ -479,7 +505,10 @@ tab. Retry does not clear a hold or verify the routine.
 
 New assignments remain in the durable queue while the Grok connection is
 unverified, revoked, or held for recovery. Readiness is checked before claiming
-a new run or allocating its Runner. Already-admitted session reconciliation
+a new run or allocating its Runner. If a recovery hold starts during preparation,
+Paperclip also blocks the new offer before it reaches the waiting Grok conversation,
+even when that conversation requested the work and needs no webhook.
+Already-admitted session reconciliation
 keeps its recorded authority; it does not gain permission to start new work.
 A configured AI connection pool selects its own provider. Its native tasks use
 the pool's normal admission checks and do not require an unused Grok connection.

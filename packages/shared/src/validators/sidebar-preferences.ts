@@ -13,11 +13,16 @@ export const upsertSidebarOrderPreferenceSchema = z.object({
 
 export type UpsertSidebarOrderPreference = z.infer<typeof upsertSidebarOrderPreferenceSchema>;
 
+export const DEFAULT_SIDEBAR_PINNED_NAVIGATION: readonly string[] = ["/apps"];
 export const SIDEBAR_PIN_KEY_MAX_LENGTH = 512;
 export const SIDEBAR_PINS_MAX = 1000;
 export const SIDEBAR_PINNED_AGENTS_MAX = 9;
 
 const AGENT_CHAT_PIN_KEY_PATTERN = /^agent-chat:([^:]+):(.+)$/;
+
+export function formatAgentChatPinKey(companyId: string, agentId: string): string {
+  return `agent-chat:${companyId}:${agentId}`;
+}
 
 export function parseAgentChatPinKey(key: string): { companyId: string; agentId: string } | null {
   const match = AGENT_CHAT_PIN_KEY_PATTERN.exec(key);
@@ -80,6 +85,7 @@ export const upsertSidebarPinnedNavigationSchema = z.object({
       (pins) => countAgentChatPins(pins) <= SIDEBAR_PINNED_AGENTS_MAX,
       { message: `Cannot pin more than ${SIDEBAR_PINNED_AGENTS_MAX} agents` },
     ),
+  source: z.enum(["user", "legacy_migration"]).optional(),
 });
 
 export type UpsertSidebarPinnedNavigation = z.infer<typeof upsertSidebarPinnedNavigationSchema>;

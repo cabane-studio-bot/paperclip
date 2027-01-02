@@ -5,12 +5,13 @@ import express from "express";
 import request from "supertest";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { activityLog, agents, companies, companyMemberships, createDb, userCompanyPreferences } from "@paperclipai/db";
+import { activityLog, agents, companies, companyMemberships, companyUserSidebarPreferences, createDb, userCompanyPreferences } from "@paperclipai/db";
 import { getEmbeddedPostgresTestSupport, startEmbeddedPostgresTestDatabase } from "./helpers/embedded-postgres.js";
 import { errorHandler } from "../middleware/index.js";
 import { primaryAgentRoutes } from "../routes/primary-agent.js";
 import { agentService } from "../services/agents.js";
 import { primaryAgentService } from "../services/primary-agent.js";
+import { sidebarPreferenceService } from "../services/sidebar-preferences.js";
 import { resourceMembershipService } from "../services/resource-memberships.js";
 import { activityRoutes } from "../routes/activity.js";
 
@@ -204,5 +205,66 @@ if (!support.supported) console.warn(`Primary agent database tests unavailable: 
     expect(await get(c, "retired")).toMatchObject({ primaryAgentId: null, initialized: true });
     expect((await get(c, "explicit")).primaryAgentId).toBe(later.id);
     for (const user of ["system", "board", first.id]) expect((await get(c, user)).initialized).toBe(false);
+  });
+
+  it("auto-pins primary or first visible agent for new and existing users without clobbering existing pins or explicit unpins", async () => {
+    const c = await company();
+    const sidebar = sidebarPreferenceService(db);
+
+    // Company with no agents yet stays uninitialized.
+    expect((await sidebar.getPinnedNavigation(c, "user-a")).pins).toBeNull();
+
+    // Creating a user's first agent auto-pins it alongside /apps.
+    const first = await create(c, "Maia", "user-a");
+    expect((await sidebar.getPinnedNavigation(c, "user-a")).pins).toEqual([
+      "/apps",
+      `agent-chat:${c}:${first.id}`,
+    ]);
+
+    // Explicit unpin is respected on future reads and subsequent hires.
+    await sidebar.upsertPinnedNavigation(c, "user-a", ["/apps"]);
+    expect((await sidebar.getPinnedNavigation(c, "user-a")).pins).toEqual(["/apps"]);
+    const second = await create(c, "Alex", "user-a");
+    expect((await sidebar.getPinnedNavigation(c, "user-a")).pins).toEqual(["/apps"]);
+
+    // Existing user with non-agent pins saved before this feature gets their primary agent appended.
+    await db.insert(companyUserSidebarPreferences).values({
+      companyId: c,
+      userId: "user-b",
+      pinnedNavigation: ["/apps", "/skills"],
+      defaultAgentPinInitialized: false,
+    });
+    await request(app(actor(c, "user-b"))).put(url(c)).send({ primaryAgentId: second.id }).expect(200);
+    expect((await sidebar.getPinnedNavigation(c, "user-b")).pins).toEqual([
+      "/apps",
+      "/skills",
+      `agent-chat:${c}:${second.id}`,
+    ]);
+
+    // Existing user with no primary agent falls back to the first visible active agent,
+    // skipping private agents owned by another user.
+    const cPrivate = await company();
+    await createAgentLifecycle(db).requestHire(
+      cPrivate,
+      { name: "PrivateFirst", adapterType: "process", status: "idle", visibility: "private", privacyOwnerUserId: "user-a" },
+      { createdByUserId: "user-a" },
+    );
+    const openSecond = await create(cPrivate, "OpenSecond");
+    expect((await sidebar.getPinnedNavigation(cPrivate, "user-b")).pins).toEqual([
+      "/apps",
+      `agent-chat:${cPrivate}:${openSecond.id}`,
+    ]);
+
+    // Existing user who already had an agent pinned is not clobbered.
+    await db.insert(companyUserSidebarPreferences).values({
+      companyId: c,
+      userId: "explicit",
+      pinnedNavigation: ["/apps", `agent-chat:${c}:${second.id}`],
+      defaultAgentPinInitialized: false,
+    });
+    expect((await sidebar.getPinnedNavigation(c, "explicit")).pins).toEqual([
+      "/apps",
+      `agent-chat:${c}:${second.id}`,
+    ]);
   });
 });

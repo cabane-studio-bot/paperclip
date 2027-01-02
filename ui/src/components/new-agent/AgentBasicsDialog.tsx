@@ -836,11 +836,12 @@ export function AgentBasicsDialog({
                     onChange={(event) => setName(event.target.value)}
                     className="h-12 text-base"
                   />
-                  {onInvite && (
+                  {onInvite && !activeDraftId && (
                     <Button
                       type="button"
                       variant="link"
                       className="px-0 text-muted-foreground"
+                      disabled={saving}
                       onClick={onInvite}
                     >
                       Invite an external agent

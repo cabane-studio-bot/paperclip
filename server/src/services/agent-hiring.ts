@@ -17,6 +17,7 @@ import { secretService, assertClaudeOAuthBindingInvariant } from "./secrets.js";
 import { agentCredentialService } from "./agent-credentials.js";
 import { agentIdentityService } from "./agent-identity.js";
 import { initializePrimaryAgent } from "./primary-agent.js";
+import { initializeDefaultAgentPin } from "./sidebar-preferences.js";
 import { resolveAgentRunnerTaskDriverForCompany, resolveNewAgentRunnerForCompany } from "./agent-runner-selection.js";
 import { instanceSettingsService } from "./instance-settings.js";
 import { assertProviderApiPlacementPolicy, isProviderApiSetupDraft, resolveProviderApiPlacement } from "./native-runtime/provider-api-placement.js";
@@ -131,6 +132,9 @@ export async function initializeAgentHire(txDb: Db, created: AgentHireRecord, op
   await agentCredentialService(txDb).syncAgentSecretBindings(created, txDb);
   if (!options?.setupOnly && options?.createdByUserId && !readBuiltInAgentMarker(created.metadata)) {
     await initializePrimaryAgent(txDb, companyId, options.createdByUserId, created.id);
+    if (created.status !== "pending_approval" && created.status !== "terminated") {
+      await initializeDefaultAgentPin(txDb, companyId, options.createdByUserId);
+    }
   }
   if (options?.afterCreate) {
     await options.afterCreate(txDb, created);
@@ -201,5 +205,13 @@ export async function completeAgentHireApproval(txDb: Db, updated: AgentHireReco
         })),
       ).onConflictDoNothing();
     }
+  }
+  if (
+    updated.createdByUserId &&
+    !readBuiltInAgentMarker(updated.metadata) &&
+    updated.status !== "pending_approval" &&
+    updated.status !== "terminated"
+  ) {
+    await initializeDefaultAgentPin(txDb, updated.companyId, updated.createdByUserId);
   }
 }

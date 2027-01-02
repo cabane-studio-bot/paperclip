@@ -1,0 +1,1 @@
+ALTER TABLE "company_user_sidebar_preferences" ADD COLUMN "default_agent_pin_initialized" boolean DEFAULT false NOT NULL;

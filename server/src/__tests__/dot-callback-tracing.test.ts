@@ -97,7 +97,7 @@ it("correlates a first callback, durable retry, reminder and the inbox that retu
   now = delivery!.nextAttemptAt.getTime() + 123;
   const resumed = worker(f, fetch, () => now);
   await resumed.events.tick(null);
-  now += 44_999;
+  now += 29_999;
   await resumed.tick();
   expect(fetch).toHaveBeenCalledTimes(2);
   now += 1;
@@ -127,7 +127,7 @@ it("correlates a first callback, durable retry, reminder and the inbox that retu
     { ...expected, "paperclip.mcp.delivery_hash": expect.stringMatching(/^[a-f0-9]{12}$/),
       "paperclip.mcp.delivery_kind": "pickup_reminder", "paperclip.mcp.delivery_attempt": 1,
       "paperclip.mcp.outcome": "acknowledged", "http.response.status_code": 204,
-      "paperclip.mcp.assignment_to_claim_ms": 49023, "paperclip.mcp.mailbox_to_claim_ms": 50,
+      "paperclip.mcp.assignment_to_claim_ms": 34023, "paperclip.mcp.mailbox_to_claim_ms": 50,
       "paperclip.mcp.delivery_to_claim_ms": 0, "paperclip.mcp.due_to_claim_ms": 0,
       "paperclip.mcp.claim_to_transport_ms": expect.any(Number) },
   ]);

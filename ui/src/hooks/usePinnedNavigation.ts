@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import {
+  DEFAULT_SIDEBAR_PINNED_NAVIGATION,
   SIDEBAR_PINNED_AGENTS_MAX,
   capAgentChatPins,
   countAgentChatPins,
@@ -17,7 +18,7 @@ import { useAccountBoundMutation } from "./useAccountBoundMutation";
 export { projectPinKey } from "@/lib/navigation-pin-keys";
 
 /** Shown until the person first saves pins in a company. */
-export const DEFAULT_PINNED_NAVIGATION: readonly string[] = ["/apps"];
+export const DEFAULT_PINNED_NAVIGATION: readonly string[] = DEFAULT_SIDEBAR_PINNED_NAVIGATION;
 const NO_PINS: readonly string[] = [];
 const SAVE_FAILED = "Couldn’t save pinned items. Try again.";
 const LOAD_FAILED = "Couldn’t load pinned items.";
@@ -71,10 +72,12 @@ async function loadPinnedNavigation(
   scope: string,
   signal: AbortSignal,
 ): Promise<CachedPinnedNavigation> {
-  const saved = await sidebarPreferencesApi.getPinnedNavigation(companyId);
-  if (saved.pins !== null) return saved;
-  // A browser that kept pins locally saves them once, so every client sees them.
+  // Check for legacy browser pins before the first read so the server does not
+  // persist an auto-pinned default before we have a chance to import them.
   const legacy = readLegacyPinnedNavigation(companyId, userId);
+  const readOptions = legacy !== null ? { deferAutoPin: true } : undefined;
+  const saved = await sidebarPreferencesApi.getPinnedNavigation(companyId, readOptions);
+  if (saved.pins !== null) return saved;
   if (legacy === null) return saved;
   // The server saves for the session's account, so only save this person's browser
   // pins once the server has confirmed that this person is signed in.
@@ -86,10 +89,13 @@ async function loadPinnedNavigation(
     // A pin change cancels this read; its list wins.
     if (signal.aborted || !isSignedInAs(client, account, userId)) return saved;
     // A pin change here or on another client may have saved pins since the read above.
-    const latest = await sidebarPreferencesApi.getPinnedNavigation(companyId);
+    const latest = await sidebarPreferencesApi.getPinnedNavigation(companyId, readOptions);
     if (latest.pins !== null || signal.aborted || !isSignedInAs(client, account, userId)) return latest;
     try {
-      return await sidebarPreferencesApi.updatePinnedNavigation(companyId, { pins: legacy });
+      return await sidebarPreferencesApi.updatePinnedNavigation(companyId, {
+        pins: legacy,
+        source: "legacy_migration",
+      });
     } catch {
       // Keep showing this browser's pins, and tell the person the save failed.
       return { pins: legacy, updatedAt: null, unsaved: true };
@@ -140,6 +146,8 @@ function pinsOf(preference: SidebarPinnedNavigationPreference | undefined): read
 export interface UsePinnedNavigationOptions {
   /** Active (non-terminated) agent IDs for this company; when a pinned agent is absent, triggers an authoritative server refetch rather than destructively pruning on the client. */
   activeAgentIds?: ReadonlySet<string> | null;
+  /** Agent IDs eligible for default auto-pinning (non-terminated, non-pending_approval). Defaults to activeAgentIds when omitted. */
+  eligibleDefaultAgentIds?: ReadonlySet<string> | null;
 }
 
 /**
@@ -153,6 +161,7 @@ export function usePinnedNavigation(
   options?: UsePinnedNavigationOptions,
 ) {
   const activeAgentIds = options?.activeAgentIds ?? null;
+  const eligibleDefaultAgentIds = options?.eligibleDefaultAgentIds ?? activeAgentIds;
   const queryClient = useQueryClient();
   const enabled = Boolean(companyId && userId);
   const queryKey = useMemo(
@@ -190,13 +199,20 @@ export function usePinnedNavigation(
   const canPinAgent = canPin && pinnedAgentCount < SIDEBAR_PINNED_AGENTS_MAX;
 
   // If a pinned agent is no longer in the active roster (e.g. deleted or terminated),
-  // ask the server for the authoritative pruned pin list instead of destructively
-  // dropping keys from a potentially stale client cache.
+  // or the server previously returned null pins before any agent existed and active
+  // agents now exist, ask the server for the authoritative pin list.
   const lastReconciledSignatureRef = useRef<string | null>(null);
   useEffect(() => {
     if (!enabled || !activeAgentIds || query.data === undefined || query.isFetching || mutation.isPending) return;
     const pendingSaves = queryClient.getMutationCache().findAll({ mutationKey: queryKey, status: "pending" }).length;
     if (pendingSaves > 0) return;
+    if (query.data.pins === null && eligibleDefaultAgentIds && eligibleDefaultAgentIds.size > 0) {
+      const signature = `${scopeId}:null-pins:${[...eligibleDefaultAgentIds].sort().join(",")}`;
+      if (lastReconciledSignatureRef.current === signature) return;
+      lastReconciledSignatureRef.current = signature;
+      void queryClient.invalidateQueries({ queryKey });
+      return;
+    }
     const missingAgentKeys: string[] = [];
     for (const pin of pins) {
       const parsed = parseAgentChatPinKey(pin);
@@ -212,7 +228,7 @@ export function usePinnedNavigation(
     if (lastReconciledSignatureRef.current === signature) return;
     lastReconciledSignatureRef.current = signature;
     void queryClient.invalidateQueries({ queryKey });
-  }, [activeAgentIds, enabled, mutation.isPending, pins, query.data, query.isFetching, queryClient, queryKey, scopeId]);
+  }, [activeAgentIds, eligibleDefaultAgentIds, enabled, mutation.isPending, pins, query.data, query.isFetching, queryClient, queryKey, scopeId]);
 
   const save = useCallback((next: string[]) => {
     // A read already in flight would replace this change with the old list.

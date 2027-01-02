@@ -1,4 +1,4 @@
-import { pgTable, uuid, text, timestamp, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
+import { boolean, pgTable, uuid, text, timestamp, jsonb, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { companies } from "./companies.js";
 
 export const companyUserSidebarPreferences = pgTable(
@@ -10,6 +10,8 @@ export const companyUserSidebarPreferences = pgTable(
     projectOrder: jsonb("project_order").$type<string[]>().notNull().default([]),
     /** Ordered sidebar pin keys; null until the user first saves pins in this company. */
     pinnedNavigation: jsonb("pinned_navigation").$type<string[]>(),
+    /** True once default agent auto-pinning has run or the user has explicitly saved pins. */
+    defaultAgentPinInitialized: boolean("default_agent_pin_initialized").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

@@ -13,6 +13,15 @@ describe("approved MCP precredential handoff proof",()=>{
     const value=await readIdleMcpAuthorizationHandoffs(f.tx,{now:1,budget:{beforeRead,check:()=>{}}});
     expect(value.blocked).toBe(true);expect(value.deadlines).toEqual([10_000,20_000]);expect(beforeRead).toHaveBeenCalledTimes(f.select.mock.calls.length);
   });
+  it("retains the exchange deadline for a staged agent approval with no grant yet", async () => {
+    const staged = { ...code, grantId: null, bindingId: "binding" };
+    const value = await readIdleMcpAuthorizationHandoffs(fixture([[staged], []]).tx, {
+      now: 1, budget: { beforeRead: async () => {}, check: () => {} },
+    });
+    expect(value).toEqual({
+      blocked: true, state: [[code.id, staged.bindingId, code.expiresAt.toISOString()]], deadlines: [10_000],
+    });
+  });
   it("fails closed for malformed/uncertain authority and incomplete coverage",async()=>{
     for(const results of [[[{...code,codeValid:false}],[]],[[{...code,grantId:null}],[]],[[{...code,decidedAt:null}],[]],[[{...code,expiresAt:new Date(NaN)}],[]],[[],[{...device,status:"unknown"}]], [Array.from({length:1001},()=>code),[]]]) {
       const value=await readIdleMcpAuthorizationHandoffs(fixture(results).tx,{now:1,budget:{beforeRead:async()=>{},check:()=>{}}});

@@ -177,15 +177,21 @@ test("checklist selects the hire when mention options arrive after the query", a
   await expect.poll(() => saved(page, key)).toEqual([{ id: "1", body: text }]);
 });
 
-for (const mode of ["full", "compact", "side panel"]) test(`saved hire result waits for navigation before reloading (${mode})`, async ({ page }) => {
-  const compact = mode !== "full";
+for (const mode of ["full", "compact", "transition", "side panel"]) test(`saved hire result waits for navigation before reloading (${mode})`, async ({ page }) => {
+  const compact = mode !== "full" && mode !== "transition";
   const origin = "https://qa.example.test";
   const path = "/QA/issues/QA-2";
   await page.route(origin + "/**", route => route.fulfill({
     contentType: "text/html",
     body: new URL(route.request().url()).pathname === path
       ? `<div data-testid="issue-detail-header" ${compact ? "hidden" : ""}><h2>Saved review</h2></div>
-         <nav data-task-header="desktop" ${compact ? "" : "hidden"}><div aria-current="page"><h2>Saved review</h2></div></nav>`
+         <nav data-task-header="desktop" ${mode === "full" ? "hidden" : ""}>
+           <div aria-current="page">
+             <span data-slot="task-compact-heading" ${mode === "transition" ? "inert" : ""}>
+               <span role="heading" aria-level="2">Saved review</span>
+             </span>
+           </div>
+         </nav>`
       : mode === "side panel"
         ? `<div id="comment-reply"><a data-side-panel-click href="${path}" onclick="event.preventDefault();
             setTimeout(() => document.querySelector('aside a').setAttribute('href', this.getAttribute('href')), 300)">Review</a></div>

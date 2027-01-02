@@ -8,7 +8,7 @@ import {
 import { forbidden, unprocessable } from "../errors.js";
 import { validate } from "../middleware/validate.js";
 import { logActivity, sidebarPreferenceService } from "../services/index.js";
-import { assertBoard, assertCompanyAccess, getActorInfo, hasCompanyAccess } from "./authz.js";
+import { assertBoard, assertCompanyAccess, getActorInfo, hasCompanyAccess, isPrivilegedBoardActor } from "./authz.js";
 import { parseOptionalUserIdQuery, resolveUserInboxReadContext } from "./user-inbox-read-authz.js";
 import { isCloudSupportSession } from "../services/cloud-support-session.js";
 import { recordUserPresence } from "../services/user-presence.js";
@@ -103,7 +103,34 @@ export function sidebarPreferenceRoutes(db: Db) {
     const companyId = req.params.companyId as string;
     const requestedUserId = parseOptionalUserIdQuery(req.query.userId);
     const ctx = await resolveUserInboxReadContext(db, req, companyId, { requestedUserId });
-    res.json(await svc.getPinnedNavigation(companyId, ctx.userId));
+    const persistDefaultAgentPin =
+      !ctx.isAgent && !isCloudSupportSession(req.actor) && req.actor.source !== "board_key";
+    const deferWhenUnset = req.query.deferAutoPin === "1" || req.query.deferAutoPin === "true";
+    const includePrivateAgents = isPrivilegedBoardActor(req.actor);
+    const { preference, mutated } = await svc.getPinnedNavigationWithMeta(companyId, ctx.userId, {
+      persistDefaultAgentPin,
+      deferWhenUnset,
+      includePrivateAgents,
+    });
+    if (mutated) {
+      const actor = getActorInfo(req);
+      await logActivity(db, {
+        companyId,
+        actorType: actor.actorType,
+        actorId: actor.actorId,
+        agentId: actor.agentId,
+        runId: actor.runId,
+        agentApiKeyId: actor.agentApiKeyId,
+        action: "sidebar_preferences.pinned_navigation_updated",
+        entityType: "company",
+        entityId: companyId,
+        details: {
+          userId: ctx.userId,
+          pinCount: preference.pins?.length ?? 0,
+        },
+      });
+    }
+    res.json(preference);
   });
 
   router.put(
@@ -120,7 +147,10 @@ export function sidebarPreferenceRoutes(db: Db) {
         throw unprocessable("Pins must be routes or records of this company", { invalidPins: foreign.slice(0, 10) });
       }
 
-      const result = await svc.upsertPinnedNavigation(companyId, userId, pins);
+      const result = await svc.upsertPinnedNavigation(companyId, userId, pins, {
+        source: req.body.source,
+        includePrivateAgents: isPrivilegedBoardActor(req.actor),
+      });
       const actor = getActorInfo(req);
       await logActivity(db, {
         companyId,

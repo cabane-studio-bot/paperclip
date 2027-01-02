@@ -1,6 +1,6 @@
 {
-  "id": "7d1aaead-b62d-4242-8aff-6dffddcd34d6",
-  "prevId": "8fcc9396-d1c6-44da-8d37-0ee2a24c13a8",
+  "id": "579ed64e-1223-47b7-ae94-0d538b4e4517",
+  "prevId": "ba68d5c5-cfa1-492a-ae6c-ba99d7f8e0ff",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -4997,6 +4997,34 @@
           ],
           "isUnique": false,
           "where": "\"agent_wakeup_requests\".\"idempotency_key\" IS NOT NULL",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_wakeup_requests_external_work_key_idx": {
+          "name": "agent_wakeup_requests_external_work_key_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"idempotency_key\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "agent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"agent_wakeup_requests\".\"idempotency_key\" LIKE 'muse-work:%' OR \"agent_wakeup_requests\".\"idempotency_key\" LIKE 'dot-work:%'",
           "concurrently": true,
           "method": "btree",
           "with": {}
@@ -20645,6 +20673,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "self_env_var_name": {
+          "name": "self_env_var_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "justification": {
           "name": "justification",
           "type": "text",
@@ -25427,6 +25461,13 @@
           "type": "jsonb",
           "primaryKey": false,
           "notNull": false
+        },
+        "default_agent_pin_initialized": {
+          "name": "default_agent_pin_initialized",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         },
         "created_at": {
           "name": "created_at",
@@ -54014,6 +54055,28 @@
           "method": "btree",
           "with": {}
         },
+        "issues_external_intake_key_idx": {
+          "name": "issues_external_intake_key_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lower(\"origin_id\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"issues\".\"origin_id\" LIKE 'dot-intake:%'",
+          "concurrently": true,
+          "method": "btree",
+          "with": {}
+        },
         "issues_company_origin_issue_idx": {
           "name": "issues_company_origin_issue_idx",
           "columns": [
@@ -72816,6 +72879,109 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.tool_invocation_result_artifacts": {
+      "name": "tool_invocation_result_artifacts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "invocation_id": {
+          "name": "invocation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "tool_invocation_result_artifacts_invocation_uq": {
+          "name": "tool_invocation_result_artifacts_invocation_uq",
+          "columns": [
+            {
+              "expression": "invocation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "tool_invocation_result_artifacts_company_idx": {
+          "name": "tool_invocation_result_artifacts_company_idx",
+          "columns": [
+            {
+              "expression": "company_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "tool_invocation_result_artifacts_company_id_companies_id_fk": {
+          "name": "tool_invocation_result_artifacts_company_id_companies_id_fk",
+          "tableFrom": "tool_invocation_result_artifacts",
+          "tableTo": "companies",
+          "columnsFrom": [
+            "company_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "tool_invocation_result_artifacts_invocation_id_tool_invocations_id_fk": {
+          "name": "tool_invocation_result_artifacts_invocation_id_tool_invocations_id_fk",
+          "tableFrom": "tool_invocation_result_artifacts",
+          "tableTo": "tool_invocations",
+          "columnsFrom": [
+            "invocation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.tool_invocations": {
       "name": "tool_invocations",
       "schema": "",
@@ -81115,6 +81281,12 @@
         "grant_id": {
           "name": "grant_id",
           "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_binding_approval": {
+          "name": "agent_binding_approval",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

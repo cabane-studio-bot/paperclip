@@ -55,7 +55,7 @@ export function outcomes(trace: Trace) {
       !(message.runId && message.runId === task.createdByRunId));
     const card = last.status === "done" ? undefined : trace.cards.find(entry => entry.issueId === task.id && entry.inChat);
     const toldAt = Math.min(report?.at ?? Infinity, card?.at ?? Infinity);
-    const dueAt = last.status === "done" ? combinedUntil(trace, task, last.at) : last.at;
+    const dueAt = last.status === "done" || awayUntil(trace, last.at) ? combinedUntil(trace, task, last.at) : last.at;
     const lagMs = toldAt === Infinity ? null : Math.max(0, toldAt - last.at);
     return [{ task, status: last.status, at: last.at, lagMs, reported: toldAt - dueAt <= REPORT_DEADLINE_MS }];
   });
@@ -66,7 +66,14 @@ function combinedUntil(trace: Trace, task: TraceTask, doneAt: number) {
     const last = other.statuses.at(-1);
     return last && (FINISHED.has(last.status) || REPORTABLE.has(last.status)) ? last.at : trace.endedAt;
   });
-  return Math.min(doneAt + COMBINE_MS, Math.max(doneAt, ...openUntil));
+  return Math.min(awayUntil(trace, doneAt) ?? doneAt + COMBINE_MS, Math.max(doneAt, ...openUntil));
+}
+
+export function awayUntil(trace: Trace, at: number): number | null {
+  const moments = trace.moments ?? [];
+  const left = moments.findLast(moment => moment.at <= at && moment.kind !== "morning-check");
+  if (left?.kind !== "passed" || left.person !== "away") return null;
+  return moments.find(moment => moment.at > at && (moment.kind === "returned" || moment.person === "here"))?.at ?? trace.endedAt;
 }
 
 export function repeatedReports(trace: Trace) {

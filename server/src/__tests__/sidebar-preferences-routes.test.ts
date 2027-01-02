@@ -8,6 +8,7 @@ const mockSidebarPreferenceService = vi.hoisted(() => ({
   getProjectOrder: vi.fn(),
   upsertProjectOrder: vi.fn(),
   getPinnedNavigation: vi.fn(),
+  getPinnedNavigationWithMeta: vi.fn(),
   upsertPinnedNavigation: vi.fn(),
 }));
 const mockLogActivity = vi.hoisted(() => vi.fn());
@@ -66,6 +67,10 @@ describe("sidebar preference routes", () => {
       updatedAt: null,
     });
     mockSidebarPreferenceService.getPinnedNavigation.mockResolvedValue({ pins: null, updatedAt: null });
+    mockSidebarPreferenceService.getPinnedNavigationWithMeta.mockResolvedValue({
+      preference: { pins: null, updatedAt: null },
+      mutated: false,
+    });
     mockSidebarPreferenceService.upsertPinnedNavigation.mockImplementation(
       async (_companyId: string, _userId: string, pins: string[]) => ({ pins, updatedAt: null }),
     );
@@ -196,7 +201,59 @@ describe("sidebar preference routes", () => {
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ pins: null, updatedAt: null });
-    expect(mockSidebarPreferenceService.getPinnedNavigation).toHaveBeenCalledWith("company-1", "user-1");
+    expect(mockSidebarPreferenceService.getPinnedNavigationWithMeta).toHaveBeenCalledWith("company-1", "user-1", {
+      persistDefaultAgentPin: true,
+      deferWhenUnset: false,
+      includePrivateAgents: false,
+    });
+    expect(mockLogActivity).not.toHaveBeenCalled();
+  });
+
+  it("logs activity when GET initializes default agent pins, without exposing the selected agent", async () => {
+    mockSidebarPreferenceService.getPinnedNavigationWithMeta.mockResolvedValueOnce({
+      preference: { pins: ["/apps", "agent-chat:company-1:agent-1"], updatedAt: null },
+      mutated: true,
+    });
+    const app = await createApp(BOARD_USER);
+
+    const res = await request(app).get("/api/companies/company-1/sidebar-preferences/me/pins");
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ pins: ["/apps", "agent-chat:company-1:agent-1"], updatedAt: null });
+    expect(mockLogActivity).toHaveBeenCalledWith(
+      {} as never,
+      expect.objectContaining({
+        companyId: "company-1",
+        action: "sidebar_preferences.pinned_navigation_updated",
+        details: { userId: "user-1", pinCount: 2 },
+      }),
+    );
+  });
+
+  it("passes deferWhenUnset when deferAutoPin=1 and includePrivateAgents for privileged board actors", async () => {
+    const app = await createApp({ ...BOARD_USER, source: "local_implicit", isInstanceAdmin: true });
+
+    const res = await request(app).get("/api/companies/company-1/sidebar-preferences/me/pins?deferAutoPin=1");
+
+    expect(res.status).toBe(200);
+    expect(mockSidebarPreferenceService.getPinnedNavigationWithMeta).toHaveBeenCalledWith("company-1", "user-1", {
+      persistDefaultAgentPin: true,
+      deferWhenUnset: true,
+      includePrivateAgents: true,
+    });
+  });
+
+  it("does not persist default agent pin initialization on board-key reads", async () => {
+    const app = await createApp({ ...BOARD_USER, source: "board_key" });
+
+    const res = await request(app).get("/api/companies/company-1/sidebar-preferences/me/pins");
+
+    expect(res.status).toBe(200);
+    expect(mockSidebarPreferenceService.getPinnedNavigationWithMeta).toHaveBeenCalledWith("company-1", "user-1", {
+      persistDefaultAgentPin: false,
+      deferWhenUnset: false,
+      includePrivateAgents: false,
+    });
   });
 
   it("saves sidebar pins for the caller and logs the change for live sync", async () => {
@@ -208,7 +265,10 @@ describe("sidebar preference routes", () => {
 
     expect(res.status).toBe(200);
     expect(res.body.pins).toEqual(PINS);
-    expect(mockSidebarPreferenceService.upsertPinnedNavigation).toHaveBeenCalledWith("company-1", "user-1", PINS);
+    expect(mockSidebarPreferenceService.upsertPinnedNavigation).toHaveBeenCalledWith("company-1", "user-1", PINS, {
+      source: undefined,
+      includePrivateAgents: false,
+    });
     expect(mockLogActivity).toHaveBeenCalledWith(
       {} as never,
       expect.objectContaining({
@@ -241,7 +301,7 @@ describe("sidebar preference routes", () => {
 
     expect(read.status).toBe(403);
     expect(write.status).toBe(403);
-    expect(mockSidebarPreferenceService.getPinnedNavigation).not.toHaveBeenCalled();
+    expect(mockSidebarPreferenceService.getPinnedNavigationWithMeta).not.toHaveBeenCalled();
     expect(mockSidebarPreferenceService.upsertPinnedNavigation).not.toHaveBeenCalled();
   });
 
@@ -256,7 +316,10 @@ describe("sidebar preference routes", () => {
       .send({ pins: PINS });
 
     expect(res.status).toBe(200);
-    expect(mockSidebarPreferenceService.upsertPinnedNavigation).toHaveBeenCalledWith("company-1", "user-1", PINS);
+    expect(mockSidebarPreferenceService.upsertPinnedNavigation).toHaveBeenCalledWith("company-1", "user-1", PINS, {
+      source: undefined,
+      includePrivateAgents: false,
+    });
     expect(mockLogActivity).toHaveBeenCalledTimes(1);
   });
 
@@ -315,6 +378,7 @@ describe("sidebar preference routes", () => {
       "company-1",
       "user-1",
       [...nineAgents, "/apps", "task:company-1:task-1"],
+      { source: undefined, includePrivateAgents: false },
     );
   });
 

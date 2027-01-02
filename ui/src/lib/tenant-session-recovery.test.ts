@@ -55,7 +55,7 @@ describe("tenant-session recovery coordinator", () => {
     },
   );
 
-  it.each(["/DOT/agents/dot", "/dot-connect/not-a-request", `/dot-connect/pcmcp_request_${"a".repeat(43)}/extra`])(
+  it.each(["/DOT/agents/dot", "/dot-connect/not-a-request", `/dot-connect/pcmcp_request_${"a".repeat(43)}/review`])(
     "still recovers tenant sessions outside the public consent route: %s",
     (pathname) => {
       const reload = vi.fn();

@@ -8,7 +8,9 @@ Each conversation runs in a new company on a **local** instance, as the person w
 2. **Measures**: time to the first sign from the agent (the 👀 that Paperclip adds to each message does not count), time the chat was busy, time until a finished task was reported, words per message.
 3. **Judge**: a model scores routing, responsiveness, clarity, tone, updates and truthfulness. `compare` shows it two builds of the same conversation blind, in both orders.
 
-The scenarios are in `scenarios.ts`; those on messages that belong to an existing task are in `follow-up-scenarios.ts`. In `task-question` and `subtask-question` a task asks the person something, and the suite answers the card that the chat shows. Model output varies, so read a single failed check in the transcript before acting on it, and use `--repeat 3` for a decision.
+The scenarios are in `scenarios.ts`; those on messages that belong to an existing task are in `follow-up-scenarios.ts`. In `task-question` and `subtask-question` a task asks the person something, and the suite answers the card that the chat shows. `proactivity-scenarios.ts` covers what the coordinator does without being asked: updates while the person is away, the check-in on long work, and the offer to automate repeated work. In half of them the right move is to say nothing.
+
+Model output varies, so read a single failed check in the transcript before acting on it, and use `--repeat 3` for a decision.
 
 ## Run
 
@@ -29,6 +31,8 @@ $TSX compare coordinator-eval-results/before-claude.json coordinator-eval-result
 ```
 
 The `restart` scenario restarts the server while a task runs, so it runs alone: `--only restart --restart "<command that stops and starts the server>"`.
+
+Scenarios in which time passes need the database of the local instance: `--database postgres://paperclip:paperclip@127.0.0.1:<port>/paperclip`. The port is `embeddedPostgresPort` in the instance's `config.json`. To let 31 minutes pass, the suite moves the recorded times of its own company 31 minutes back. The server then decides with its normal rules. Running work is not stopped. Without `--database`, these scenarios are left out. Use it only on an instance that you can throw away.
 
 Options: `--model`, `--repeat`, `--parallel`, `--out`, `--no-judge`. Runs cost model usage. Results stay out of git; they contain full conversations but no credentials.
 

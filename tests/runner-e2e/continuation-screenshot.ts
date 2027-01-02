@@ -1,5 +1,9 @@
 import { expect, type Page } from "@playwright/test";
 
+export function activeCompactTaskHeader(page: Page) {
+  return page.locator('[data-task-header] [aria-current="page"] [data-slot="task-compact-heading"]:not([inert])');
+}
+
 /** Capture only after the requested task's conversation is actually rendered. */
 export async function captureLoadedContinuation(
   page: Page,
@@ -38,7 +42,7 @@ export async function waitForTaskChatRendered(
   await expect(thread.getByTestId("task-chat-history-loading")).toHaveCount(0, { timeout });
   if (title !== undefined) {
     const taskHeading = thread.getByRole("heading", { name: title, exact: true });
-    const compactHeading = page.locator("[data-task-header]").getByRole("heading", { name: title, exact: true });
+    const compactHeading = activeCompactTaskHeader(page).getByRole("heading", { name: title, exact: true });
     await expect(taskHeading.or(compactHeading)).toBeVisible({ timeout });
   }
   if (expectedVisibleText !== undefined)

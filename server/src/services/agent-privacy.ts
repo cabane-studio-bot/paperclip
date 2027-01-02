@@ -17,6 +17,7 @@ import { unprocessable } from "../errors.js";
 import type { AuthorizationActor } from "./authorization.js";
 import { actorHasTeamMembershipSql, getActorTeamIds, resolveActorResponsibleUserIds } from "./authorization-read-scope.js";
 import { isStandardTrustRequest } from "../routes/agent-person-authz.js";
+import { isPrivilegedBoardActor } from "../routes/authz.js";
 import { teamService } from "./teams.js";
 
 export type AgentAccessMemberInput = {
@@ -34,11 +35,7 @@ export type AgentPrivacyRecord = {
   reportsTo?: string | null;
 };
 
-function isPrivilegedBoardActor(actor: AuthorizationActor): boolean {
-  if (actor.type !== "board") return false;
-  if (actor.source === "local_implicit") return true;
-  return Boolean(actor.isInstanceAdmin && !actor.ignoreInstanceAdmin && actor.source !== "cloud_tenant");
-}
+export { isPrivilegedBoardActor };
 
 export function resolveInitialAgentPrivacyOwnerUserId(
   actor: AuthorizationActor,

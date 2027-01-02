@@ -97,11 +97,12 @@ test("the current task is identifiable before and after its heading enters the b
   const identity = `<h2>Saved task</h2>${id}`;
   await page.route("https://fixture.invalid/**", route => route.fulfill({ contentType: "text/html", body: "" }));
   await page.goto(`https://fixture.invalid${route}`);
-  for (const collapsed of [false, true]) {
+  for (const state of ["full", "transition", "compact"]) {
+    const compactAttributes = state === "full" ? 'inert style="visibility:hidden"' : state === "transition" ? "inert" : "";
     await page.setContent(`
-      <nav aria-label="breadcrumb" data-task-header><div aria-current="page" ${collapsed ? "" : "hidden"}>${identity}</div></nav>
+      <nav aria-label="breadcrumb" data-task-header><div aria-current="page"><span data-slot="task-compact-heading" ${compactAttributes}>${identity}</span></div></nav>
       <main data-testid="task-chat-thread"><div aria-busy="false">
-        <div data-testid="issue-detail-header" ${collapsed ? "hidden" : ""}>
+        <div data-testid="issue-detail-header" ${state === "compact" ? "hidden" : ""}>
           <div data-slot="task-detail-metadata">${identity}</div>
         </div>
         <p>Saved message</p>

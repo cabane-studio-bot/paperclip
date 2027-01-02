@@ -257,15 +257,19 @@ export function CoordinatorSidebar({ children }: { children?: ReactNode }) {
     () => countVisibleUnreadChats(chats.data, agents.data),
     [chats.data, agents.data],
   );
-  const activeAgentIds = useMemo(() => {
-    if (!agents.data) return null;
-    const ids = new Set<string>();
+  const { activeAgentIds, eligibleDefaultAgentIds } = useMemo(() => {
+    if (!agents.data) return { activeAgentIds: null, eligibleDefaultAgentIds: null };
+    const active = new Set<string>();
+    const eligible = new Set<string>();
     for (const agent of agents.data) {
-      if (agent.status !== "terminated") ids.add(agent.id);
+      if (agent.status !== "terminated") {
+        active.add(agent.id);
+        if (agent.status !== "pending_approval") eligible.add(agent.id);
+      }
     }
-    return ids;
+    return { activeAgentIds: active, eligibleDefaultAgentIds: eligible };
   }, [agents.data]);
-  const pinnedNavigation = usePinnedNavigation(companyId, userId, { activeAgentIds });
+  const pinnedNavigation = usePinnedNavigation(companyId, userId, { activeAgentIds, eligibleDefaultAgentIds });
   const pinnedTaskIds = useMemo(() => {
     if (!companyId || !session.isSuccess) return [];
     const prefix = taskPinKey(companyId, "");

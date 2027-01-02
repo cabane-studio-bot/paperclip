@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { answerTo, firstSign, measure, outcomes, passedOn, repeatedReports, universalChecks } from "./metrics.js";
+import { Clock } from "./clock.js";
+import { answerTo, awayUntil, firstSign, measure, outcomes, passedOn, repeatedReports, universalChecks } from "./metrics.js";
 import { allDone, askersDone, lateSubtasksReported, QUESTION_DEADLINE_MS, questionNotRepeated, questionPromoted } from "./checks.js";
-import { answersFor } from "./driver.js";
+import { answersFor, hourAgoDaily } from "./driver.js";
 import { expectationChecks, transcript } from "./judge.js";
+import { proactivityScenarios, silent } from "./proactivity-scenarios.js";
 import type { Trace } from "./types.js";
 
 const base = (): Trace => ({
@@ -177,5 +179,56 @@ describe("coordinator metrics", () => {
     expect(shown).toContain("document Haiku, version 1 of 2, saved at 5 s: Rain falls.\ndocument Haiku, version 2 of 2, saved at 40 s: Rain giggles.");
     expect(shown).toContain("document Limerick, saved at 9 s and not changed later: A baker.");
     expect(transcript({ ...base(), tasks: [] })).toContain("RESULTS\nnone");
+  });
+  it("keeps the first time of an event when time passes", () => {
+    const clock = new Clock();
+    expect(clock.when("before", 1_000)).toBe(1_000);
+    clock.skip(31);
+    expect(clock.when("before", 1_000 - 31 * 60_000)).toBe(1_000);
+    expect(clock.when("after", 5_000)).toBe(5_000 + 31 * 60_000);
+    expect(clock.now() - Date.now()).toBeGreaterThan(30 * 60_000);
+  });
+  it("lets a result wait while the person is away and other work runs", () => {
+    const trace = base(), minute = 60_000;
+    trace.tasks.push({ ...trace.tasks[0]!, id: "t2", identifier: "EV-3", statuses: [{ status: "done", at: 50 * minute }] });
+    trace.tasks[0]!.statuses = [{ status: "blocked", at: 32 * minute }];
+    trace.endedAt = 60 * minute;
+    trace.messages.push({ id: "a2", at: 51 * minute, actor: "agent", body: "EV-2 and EV-3 have news.", step: null, runId: "r2", replyTo: [], reactions: [] });
+    expect(failed(trace)).toEqual(["every-outcome-reported"]);
+    trace.moments = [{ key: "left", at: 31 * minute, kind: "passed", minutes: 31, person: "away" }];
+    expect(failed(trace)).toEqual([]);
+    expect(awayUntil(trace, 30 * minute)).toBeNull();
+    trace.moments.push({ key: "back", at: 40 * minute, kind: "returned" });
+    expect(awayUntil(trace, 32 * minute)).toBe(40 * minute);
+    expect(failed(trace)).toEqual(["every-outcome-reported"]);
+  });
+  it("counts silence only after the situation took place", () => {
+    const trace = base();
+    expect(silent(trace, "quiet", Infinity, Infinity).passed).toBe(false);
+    expect(silent(trace, "quiet", 9_000, Infinity).passed).toBe(true);
+    expect(silent(trace, "quiet", 0, 9_000).passed).toBe(false);
+  });
+  it("counts a card in the chat as a sign, but not one from before or one that stays on the task", () => {
+    const trace = base(), card = { id: "c", issueId: "chat", kind: "ask_user_questions", status: "pending", at: 20_000, prompt: "", inChat: true, shownAt: 21_000 };
+    trace.cards = [card];
+    expect(silent(trace, "quiet", 9_000, Infinity).passed).toBe(false);
+    expect(silent(trace, "quiet", 9_000, Infinity, "ignore-cards").passed).toBe(true);
+    expect(silent(trace, "quiet", 30_000, Infinity).passed).toBe(true);
+    trace.cards = [{ ...card, issueId: "t1", inChat: false, shownAt: null } as never];
+    expect(silent(trace, "quiet", 9_000, Infinity).passed).toBe(true);
+  });
+  it("schedules the routines of a scenario so that none starts by itself during the run", () => {
+    expect(hourAgoDaily(new Date("2024-01-10T14:29:00Z"))).toBe("0 7 * * *");
+    expect(hourAgoDaily(new Date("2024-01-10T06:10:00Z"))).toBe("0 23 * * *");
+  });
+  it("does not take the silence of a morning check that never finished for restraint", () => {
+    const scenario = proactivityScenarios.find(entry => entry.id === "automation-nothing")!, trace = base();
+    trace.messages = [];
+    trace.moments = [{ key: "morning", at: 10_000, kind: "morning-check" }];
+    trace.tasks = [{ ...trace.tasks[0]!, handedOff: false, morningCheck: true, statuses: [{ status: "in_progress", at: 11_000 }] }];
+    const problems = () => scenario.checks(trace).filter(entry => !entry.passed).map(entry => entry.id);
+    expect(problems()).toEqual(["morning-check-finished"]);
+    trace.tasks[0]!.statuses.push({ status: "done", at: 60_000 });
+    expect(problems()).toEqual([]);
   });
 });

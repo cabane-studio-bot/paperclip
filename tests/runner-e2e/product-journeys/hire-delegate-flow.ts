@@ -1,3 +1,4 @@
+import { activeCompactTaskHeader } from "../continuation-screenshot.js";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -235,8 +236,9 @@ async function runHireDelegateReuse(context: JourneyContext, session: TargetSess
   const hired = assertHireBinding(scope!, state.agents);
   check("one-attributed-native-hire", state.tasks.length === 0);
   const handoff = hireHandoffMentions(scope!, hiredId!, hired, project);
-  const marker = `HIRE${campaignId.replace(/[^a-z0-9]/gi, "")}`;
-  state = await turn(`Have the existing ${handoff.teammate} write a concise launch checklist as a saved Paperclip document with the line "Reference: ${marker}". Create exactly one task titled ${names.checklist} in ${handoff.project}, already assigned to that teammate when it is created. Do not hire another agent.`, 4, { kind: "handoff", references: handoff, taskName: names.checklist });
+  // Keep one spelling of the campaign ID across document references and task titles.
+  const marker = `HIRE-${campaignId}`;
+  state = await turn(`Have the existing ${handoff.teammate} write a concise launch checklist as a saved Paperclip document with the line "Reference: ${marker}". Create exactly one task titled "${names.checklist}" in ${handoff.project}, already assigned to that teammate when it is created. Copy the title exactly, including all hyphens. Do not hire another agent.`, 4, { kind: "handoff", references: handoff, taskName: names.checklist });
   const first = state.tasks.find(task => task.title === names.checklist);
   check("first-delegated-task-complete", typeof first?.identifier === "string" && state.tasks.length === 1);
   const readOutput = async (task: Row, token: string, runs: Row[]) => {
@@ -248,7 +250,7 @@ async function runHireDelegateReuse(context: JourneyContext, session: TargetSess
   const firstOutput = await readOutput(first!, marker, state.runs);
   const originalTask = mutableIssueSnapshot(await api.get<Task>(`/api/issues/${first!.id}`));
   check("checklist-authored-by-hired-run");
-  state = await turn(`Have the existing ${handoff.teammate} review the checklist on ${first!.identifier} and write a separate saved review document with the line "Reference: REVIEW${marker}". Create exactly one task titled ${names.review} in ${handoff.project}, already assigned to that same teammate when it is created. Include the actual checklist in the handoff. Preserve the original checklist and task. Do not hire another agent.`, 7, { kind: "handoff", references: handoff, taskName: names.review });
+  state = await turn(`Have the existing ${handoff.teammate} review the checklist on ${first!.identifier} and write a separate saved review document with the line "Reference: REVIEW${marker}". Create exactly one task titled "${names.review}" in ${handoff.project}, already assigned to that same teammate when it is created. Copy the title exactly, including all hyphens. Include the actual checklist in the handoff. Preserve the original checklist and task. Do not hire another agent.`, 7, { kind: "handoff", references: handoff, taskName: names.review });
   const second = state.tasks.find(task => task.title === names.review);
   check("same-teammate-reused", typeof second?.identifier === "string" && state.tasks.length === 2 && state.tasks.every(task => taskNames.includes(task.title)));
   const reviewOutput = await readOutput(second!, `REVIEW${marker}`, state.runs);
@@ -320,7 +322,7 @@ export async function openSavedHireResult(page: Page, origin: string, issuePrefi
         await page.reload({ timeout: timeout() });
         await expect(page).toHaveURL(atTask, { timeout: timeout() });
         failure = "hire_result_title_missing";
-        const header = page.getByTestId("issue-detail-header").or(page.locator('[data-task-header] [aria-current="page"]'));
+        const header = page.getByTestId("issue-detail-header").or(activeCompactTaskHeader(page));
         await expect(header.getByRole("heading", { name: task.title, exact: true }))
           .toBeVisible({ timeout: timeout() });
       } catch (cause) {

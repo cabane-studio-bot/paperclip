@@ -26,6 +26,17 @@ function throwOrShadowResponsibleUserCompanyAccessDeny(
   throw new HttpError(403, message, { code });
 }
 
+export function isPrivilegedBoardActor(actor: {
+  type: string;
+  source?: string | null;
+  isInstanceAdmin?: boolean;
+  ignoreInstanceAdmin?: boolean;
+}): boolean {
+  if (actor.type !== "board") return false;
+  if (actor.source === "local_implicit") return true;
+  return Boolean(actor.isInstanceAdmin && !actor.ignoreInstanceAdmin && actor.source !== "cloud_tenant");
+}
+
 export function assertAuthenticated(req: Request) {
   if (req.actor.type === "none") {
     throw unauthorized();

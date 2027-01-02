@@ -14,7 +14,9 @@ async function serve(bodies: Record<string, string>): Promise<Page> {
   return page;
 }
 /** A task page whose thread opened at its end: the title is hidden in the thread and shown in the bar. */
-const scrolledTask = (title: string) => `<header data-task-header><span role="heading" aria-level="2">${title}</span></header>
+const scrolledTask = (title: string) => `<nav aria-label="breadcrumb" data-task-header>
+    <div aria-current="page"><span data-slot="task-compact-heading"><span role="heading" aria-level="2">${title}</span></span></div>
+  </nav>
   <main data-testid="task-chat-thread"><div aria-busy="false"><div data-testid="issue-detail-header"><h2 style="visibility:hidden">${title}</h2></div><p>Done</p></div></main>`;
 
 describe.skipIf(!executablePath && process.env.CI)("views of a delivered result", () => {

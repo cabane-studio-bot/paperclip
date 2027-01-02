@@ -384,6 +384,30 @@ function loadSpecRoutes() {
 }
 
 describe("openapi routes", () => {
+  it("documents GitHub toolset expansion and restricts advisory grant changes to board users", () => {
+    const { paths } = buildOpenApiSpec();
+    const toolsets = paths["/api/tool-connections/{connectionId}/github-toolsets"].patch;
+    const advisory = paths["/api/tool-connections/{connectionId}/catalog/{catalogEntryId}/github-advisory-access"];
+
+    expect(toolsets["x-paperclip-connection-management"]).toBe("connections:configure");
+    expect(toolsets.requestBody.content["application/json"].schema).toMatchObject({
+      required: ["mode", "additionalToolsets"],
+      properties: {
+        mode: { enum: ["basic", "custom", "all"] },
+        additionalToolsets: { items: { enum: expect.arrayContaining(["security_advisories"]) } },
+      },
+    });
+    expect(advisory.get.responses["200"].content["application/json"].schema.properties.grant).toMatchObject({
+      type: "object", nullable: true, required: ["mode", "agentId", "repository"],
+    });
+    expect(advisory.put.security).toEqual([{ BoardSessionAuth: [] }, { BoardApiKeyAuth: [] }]);
+    expect(advisory.put.requestBody.content["application/json"].schema.oneOf[0].properties).toMatchObject({
+      mode: { enum: ["off"] },
+      agentId: { nullable: true, enum: [null] },
+      repository: { nullable: true, enum: [null] },
+    });
+  });
+
   it("tells agents what lifecycle controls do to running work and where a person finds them", () => {
     const { paths } = buildOpenApiSpec();
     expect(paths["/api/companies/{companyId}/archive"].post.description).toContain("stops its agents and cancels their queued and running work");
@@ -1582,12 +1606,21 @@ describe("openapi routes", () => {
     }
     expect(spec.paths[base].post.responses["201"]).toBeDefined();
     const pickup = spec.paths[`${base}/pickup`];
-    for (const operation of [pickup.get, pickup.post]) {
+    const reconcileReads = spec.paths[`${base}/reconcile-reads`].post;
+    for (const operation of [pickup.get, pickup.post, reconcileReads]) {
       expect(operation["x-paperclip-authorization"]).toEqual({ actor: "board", sessionBound: true });
       expect(operation.security).toEqual([{ BoardSessionAuth: [] }]);
       expect(operation.responses["409"]).toBeDefined();
     }
-    expect(pickup.post.requestBody.content["application/json"].schema.required).toContain("confirm");
+    const [task, message] = pickup.post.requestBody.content["application/json"].schema.oneOf;
+    expect(task.required).toContain("confirm");
+    expect(task.properties.expectedChat).toBeUndefined();
+    expect(message.required).toEqual(expect.arrayContaining(["kind", "expectedChat", "confirm"]));
+    expect(message.properties.expectedChat.required).toEqual(expect.arrayContaining(["commentId", "digest"]));
+    expect(reconcileReads.requestBody.content["application/json"].schema).toMatchObject({
+      additionalProperties: false, required: expect.arrayContaining(["boundary", "expectedRevision", "reviewId", "confirm"]),
+    });
+    expect(reconcileReads.responses["204"]).toBeDefined();
     expect(spec.paths[base].post.responses["201"].content["application/json"].schema.properties.assetVersion.enum)
       .toEqual([MUSE_ASSET_VERSION, MUSE_TASK_ACCESS_ASSET_VERSION]);
     expect(spec.paths[base].post.requestBody.content["application/json"].schema.oneOf)
@@ -1609,6 +1642,9 @@ describe("openapi routes", () => {
       expect(method["x-paperclip-authorization"]).toEqual({ actor: "board" });
     }
     expect(invitation.post.requestBody.content["application/json"].schema.required).toContain("name");
+    const response = binding.get.responses["200"].content["application/json"].schema;
+    expect(response.properties.binding.properties.pairingOperatorId).toMatchObject({ type: "string" });
+    expect(response.properties.binding.required).not.toContain("pairingOperatorId");
     expect(binding.delete.requestBody.content["application/json"].schema.required).toContain("bindingId");
   });
 
@@ -1622,8 +1658,12 @@ describe("openapi routes", () => {
     expect(invitations.post.requestBody.content["application/json"].schema.additionalProperties).toBe(false);
     const base = "/api/companies/{companyId}/agents/{agentId}/dot-binding";
     const state = spec.paths[base].get.responses["200"].content["application/json"].schema;
+    expect(state.properties.binding.properties.pairingOperatorId).toMatchObject({ type: "string" });
+    expect(state.properties.binding.required).not.toContain("pairingOperatorId");
     expect(state.properties.binding.properties.setupVerification).toMatchObject({ type: "string", enum: ["available", "operator_required", "reconnect"] });
     expect(state.properties.binding.required).not.toContain("setupVerification");
+    expect(state.properties.binding.properties.subscriptionRenewalOperatorId).toMatchObject({ type: "string" });
+    expect(state.properties.binding.required).not.toContain("subscriptionRenewalOperatorId");
     expect(spec.paths[base].post.requestBody.content["application/json"].schema.properties.replaceBindingId).toMatchObject({ type: "string", format: "uuid" });
     expect(spec.paths[base + "/event-test"].post.requestBody.content["application/json"].schema.properties.bindingId).toMatchObject({ type: "string", format: "uuid" });
     const disconnect = spec.paths[base].delete;

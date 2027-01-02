@@ -61,7 +61,7 @@ describe("usePinnedNavigation", () => {
     await view.render(); await flush();
     expect(view.ref.current!.pins).toEqual([`agent-chat:${COMPANY}:agent-1`, "/skills"]);
     expect(view.ref.current!.canPin).toBe(true);
-    expect(api.getPinnedNavigation).toHaveBeenCalledWith(COMPANY);
+    expect(api.getPinnedNavigation).toHaveBeenCalledWith(COMPANY, { deferAutoPin: true });
     expect(api.updatePinnedNavigation).not.toHaveBeenCalled();
     await view.unmount();
   });
@@ -83,7 +83,10 @@ describe("usePinnedNavigation", () => {
     const view = mount(client);
     await view.render(); await flush();
     expect(api.updatePinnedNavigation).toHaveBeenCalledTimes(1);
-    expect(api.updatePinnedNavigation).toHaveBeenCalledWith(COMPANY, { pins: ["/apps", `project:${COMPANY}:project-1`] });
+    expect(api.updatePinnedNavigation).toHaveBeenCalledWith(COMPANY, {
+      pins: ["/apps", `project:${COMPANY}:project-1`],
+      source: "legacy_migration",
+    });
     expect(view.ref.current!.pins).toEqual(["/apps", `project:${COMPANY}:project-1`]);
     await view.unmount();
   });
@@ -171,7 +174,10 @@ describe("usePinnedNavigation", () => {
     expect(view.ref.current!.error).toMatch(/other devices don’t show them/);
     await act(async () => { view.ref.current!.retry!(); });
     await flush();
-    expect(api.updatePinnedNavigation).toHaveBeenLastCalledWith(COMPANY, { pins: ["/skills"] });
+    expect(api.updatePinnedNavigation).toHaveBeenLastCalledWith(COMPANY, {
+      pins: ["/skills"],
+      source: "legacy_migration",
+    });
     expect(view.ref.current!.error).toBeNull();
     expect(view.ref.current!.pins).toEqual(["/skills"]);
     await view.unmount();
@@ -253,7 +259,10 @@ describe("usePinnedNavigation", () => {
       client.setQueryData(queryKeys.auth.session, { user: { id: USER } });
     });
     await flush();
-    expect(api.updatePinnedNavigation).toHaveBeenCalledWith(COMPANY, { pins: ["/skills"] });
+    expect(api.updatePinnedNavigation).toHaveBeenCalledWith(COMPANY, {
+      pins: ["/skills"],
+      source: "legacy_migration",
+    });
     expect(view.ref.current!.pins).toEqual(["/skills"]);
     await view.unmount();
   });
@@ -377,6 +386,7 @@ describe("usePinnedNavigation", () => {
       await flush();
       expect(api.updatePinnedNavigation).toHaveBeenCalledWith(COMPANY, {
         pins: ["/apps", ...elevenAgents.slice(0, 9), "/skills"],
+        source: "legacy_migration",
       });
     } finally {
       await view.unmount();
@@ -511,6 +521,78 @@ describe("usePinnedNavigation", () => {
       await act(async () => resolveSave({ pins: [activePin, "/skills"], updatedAt: new Date(2_000) }));
       await flush();
       expect(api.getPinnedNavigation).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("refetches pins when active agents appear after an initial null-pins load", async () => {
+    const defaultPin = `agent-chat:${COMPANY}:agent-first`;
+    api.getPinnedNavigation
+      .mockResolvedValueOnce({ pins: null, updatedAt: null })
+      .mockResolvedValueOnce({ pins: ["/apps", defaultPin], updatedAt: new Date(2_000) });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const ref: { current: ReturnType<typeof usePinnedNavigation> | null } = { current: null };
+    let currentActiveIds = new Set<string>();
+    function Harness() {
+      ref.current = usePinnedNavigation(COMPANY, USER, { activeAgentIds: currentActiveIds });
+      return null;
+    }
+
+    try {
+      await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>));
+      await flush();
+      expect(ref.current!.pins).toEqual(["/apps"]);
+      expect(api.getPinnedNavigation).toHaveBeenCalledTimes(1);
+
+      currentActiveIds = new Set(["agent-first"]);
+      await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>));
+      await flush();
+      expect(api.getPinnedNavigation).toHaveBeenCalledTimes(2);
+      expect(ref.current!.pins).toEqual(["/apps", defaultPin]);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+    }
+  });
+
+  it("waits until a pending-approval agent becomes eligible before refetching null pins", async () => {
+    const defaultPin = `agent-chat:${COMPANY}:agent-approved`;
+    api.getPinnedNavigation
+      .mockResolvedValueOnce({ pins: null, updatedAt: null })
+      .mockResolvedValueOnce({ pins: ["/apps", defaultPin], updatedAt: new Date(2_000) });
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const ref: { current: ReturnType<typeof usePinnedNavigation> | null } = { current: null };
+    const currentActiveIds = new Set(["agent-approved"]);
+    let currentEligibleIds = new Set<string>();
+    function Harness() {
+      ref.current = usePinnedNavigation(COMPANY, USER, {
+        activeAgentIds: currentActiveIds,
+        eligibleDefaultAgentIds: currentEligibleIds,
+      });
+      return null;
+    }
+
+    try {
+      await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>));
+      await flush();
+      expect(ref.current!.pins).toEqual(["/apps"]);
+      // Still pending_approval: no wasted refetch.
+      expect(api.getPinnedNavigation).toHaveBeenCalledTimes(1);
+
+      // Agent is approved and becomes eligible for default auto-pinning.
+      currentEligibleIds = new Set(["agent-approved"]);
+      await act(async () => root.render(<QueryClientProvider client={client}><Harness /></QueryClientProvider>));
+      await flush();
+      expect(api.getPinnedNavigation).toHaveBeenCalledTimes(2);
+      expect(ref.current!.pins).toEqual(["/apps", defaultPin]);
     } finally {
       await act(async () => root.unmount());
       host.remove();

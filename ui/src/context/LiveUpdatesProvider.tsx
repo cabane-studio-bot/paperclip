@@ -2854,6 +2854,14 @@ function invalidateActivityQueries(
     queryClient.invalidateQueries({ queryKey: ["primary-agent", companyId] });
   }
 
+  if (
+    (action === "agent.created" || action === "agent.hire_created" || action === "agent.approved")
+    && currentActor.userId
+  ) {
+    const key = queryKeys.sidebarPreferences.pinnedNavigation(companyId, currentActor.userId);
+    if (queryClient.isMutating({ mutationKey: key }) === 0) queryClient.invalidateQueries({ queryKey: key });
+  }
+
   if (action?.startsWith("resource_membership.") || action?.startsWith("primary_agent.")) {
     const targetUserId = readString(details?.userId);
     if (!targetUserId || targetUserId === currentActor.userId) {

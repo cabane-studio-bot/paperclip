@@ -1,3 +1,4 @@
+import { DOT_SUBSCRIPTION_EXPIRED, isDotSubscriptionExpiredConfiguration } from "../configuration-incomplete.js";
 import { ENV_VAR_NAME_RE, type IssueCommentMetadata, type IssueCommentPresentation } from "@paperclipai/shared";
 import type { PluginWorkspaceOperationFailureReason } from "@paperclipai/plugin-sdk";
 import { ENVIRONMENT_PROVIDER_UNAVAILABLE_CODE } from "../environment-provider-unavailable-error.js";
@@ -96,7 +97,7 @@ const WORKSPACE_SCAN_NOTICES: Record<string, { title: string; nextAction: string
   managed_project_auth_check_unavailable: { title: "Environment check did not finish", nextAction: "Paperclip could not reach the environment "
     + "to check its project authentication settings, so no agent work started. Paperclip tries again automatically." },
   remote_workspace_restore_failed: { title: "Saved workspace could not be restored", nextAction: REMOTE_WORKSPACE_RESTORE_NEXT_ACTION },
-  plugin_worker_unavailable: { title: "Environment plugin was not running", nextAction: "The plugin that starts this agent's sandbox was not running, so no agent work started. Press Retry once it is running again." },
+  plugin_worker_unavailable: { title: "Environment plugin was not running", nextAction: "The plugin that starts this agent's sandbox was not running, so no agent work started. Paperclip retried automatically, but the plugin was still not running. Press Retry once it is running again." },
   plugin_runner_task_cleanup_pending: { title: "Previous sandbox cleanup was still finishing", nextAction: "The previous sandbox for this task was still finishing cleanup, so no agent work started. Paperclip tries again automatically." },
   workspace_storage_pending: { title: "Project storage was still being prepared", nextAction: "The project's workspace storage was not ready yet, so no agent work started. Press Retry once the project's storage is ready." },
   workspace_storage_incomplete: { title: "Workspace storage operation did not finish", nextAction: "Preparing the task's workspace storage did not finish, so no agent work started. Press Retry to try the same workspace again." },
@@ -246,7 +247,7 @@ export function sandboxProviderPluginRemedy(pluginStatus: string): string {
 }
 
 export const DOT_CONFIGURATION_INCOMPLETE_REASONS = new Set([
-  "dot_subscription_expired",
+  DOT_SUBSCRIPTION_EXPIRED,
   "dot_pairing_required",
   "dot_disabled",
   "dot_config_invalid",
@@ -465,11 +466,11 @@ export function buildConfigurationIncompleteRecoveryNoticeSeed(
       tone: "danger",
     };
   }
-  if (readNonEmptyStringField(configurationIncomplete, "reason") === "dot_subscription_expired") {
+  if (isDotSubscriptionExpiredConfiguration(configurationIncomplete)) {
     return {
       title: "Dot event subscription expired",
-      body: "Paperclip stopped before starting the run because this Dot's event subscription expired. Event subscriptions last up to 24 hours; the existing pairing is still valid.",
-      nextAction: "Ask the Dot to subscribe to paperclip.dot.mailbox_updated again (no new pairing is needed), then press Retry.",
+      body: "Paperclip could not offer work because this Dot’s event subscription expired or stopped. Event subscriptions last up to 24 hours, and the pairing is still valid.",
+      nextAction: "Open the Dot agent’s Runtime settings and choose Copy renewal prompt. If needed, ask the connected Dot to renew paperclip.dot.mailbox_updated. After it reconnects to task updates, press Retry.",
       tone: "danger",
     };
   }

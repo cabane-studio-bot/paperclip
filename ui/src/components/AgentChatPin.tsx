@@ -20,15 +20,19 @@ export function useAgentChatPins() {
     ...companyAgentsQuery(selectedCompanyId!),
     enabled: !!selectedCompanyId,
   });
-  const activeAgentIds = useMemo(() => {
-    if (!agents.data) return null;
-    const ids = new Set<string>();
+  const { activeAgentIds, eligibleDefaultAgentIds } = useMemo(() => {
+    if (!agents.data) return { activeAgentIds: null, eligibleDefaultAgentIds: null };
+    const active = new Set<string>();
+    const eligible = new Set<string>();
     for (const agent of agents.data) {
-      if (agent.status !== "terminated") ids.add(agent.id);
+      if (agent.status !== "terminated") {
+        active.add(agent.id);
+        if (agent.status !== "pending_approval") eligible.add(agent.id);
+      }
     }
-    return ids;
+    return { activeAgentIds: active, eligibleDefaultAgentIds: eligible };
   }, [agents.data]);
-  const navigation = usePinnedNavigation(selectedCompanyId, userId, { activeAgentIds });
+  const navigation = usePinnedNavigation(selectedCompanyId, userId, { activeAgentIds, eligibleDefaultAgentIds });
   return { ...navigation, orderedKeys: navigation.pins };
 }
 

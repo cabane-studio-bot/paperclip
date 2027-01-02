@@ -19,7 +19,7 @@ import {
   writableKvLabelsRecordSchema,
 } from "@paperclipai/shared";
 import { catalogTeamInstallSchema, catalogTeamPreviewSchema, updateWorkspacePreferenceSchema, issueDocumentBatchQuerySchema } from "@paperclipai/shared";
-import { MUSE_ASSET_VERSION, MUSE_TASK_ACCESS_ASSET_VERSION, musePairingInputSchema, museStopBoundarySchema, museDetectorCleanupAttestationSchema, musePickupTargetSchema, musePickupSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
+import { MUSE_ASSET_VERSION, MUSE_TASK_ACCESS_ASSET_VERSION, musePairingInputSchema, museStopBoundarySchema, museDetectorCleanupAttestationSchema, musePickupTargetSchema, musePickupSchema, museReconcileReadsSchema, createGrokInvitationSchema, configureGrokRoutineSchema, verifyGrokRoutineSchema, recoverGrokRoutineSchema, pairGrokBindingSchema, stopGrokWorkSchema, retryGrokDeliverySchema, updateFastResponseSchema } from "@paperclipai/shared";
 import { createDuetInvitationSchema, pairDuetBindingSchema, revokeDuetBindingSchema } from "@paperclipai/shared";
 import { slackTestMessageSchema, slackTestMessageResultSchema, slackManagerAuthorizationSchema, slackSetupOptionsSchema, slackManagedProvisionSchema, slackManagedResultSchema, slackRegistrationSchema, slackSetupActionSchema, slackInstallAuthorizationSchema, slackRegistrationStateSchema, slackAppConfigurationSchema, slackAvatarStateSchema, slackAccountStateSchema } from "@paperclipai/shared";
 import { experimentalApiMetadata } from "./experimental-api-metadata.js";
@@ -360,6 +360,10 @@ import {
   finalizeOAuthAccessSchema,
   finishToolAppSchema,
   reconnectToolAppSchema,
+  gitHubToolsetSelectionSchema,
+  githubAdvisoryAccessSchema,
+  githubAdvisoryGrantSchema,
+  TOOL_CATALOG_ENTRY_STATUSES,
   startToolOAuthSchema,
   completeToolOAuthCodeSchema,
   updateToolConnectionSchema,
@@ -381,6 +385,9 @@ import {
   revokeToolTrustRuleSchema,
   unbindToolProfileBindingSchema,
   importMcpJsonSchema,
+  mcpAgentConnectionConsentSchema,
+  mcpAgentConnectionTargetQuerySchema,
+  mcpAgentConnectionTargetSchema,
   mcpConsentSchema,
   toolPolicyTestRequestSchema,
   createToolMcpGatewaySchema,
@@ -566,6 +573,7 @@ function zodToOpenApiSchema(schema: z.ZodTypeAny): JsonSchema {
   }
 
   if (typeName === "boolean") return { type: "boolean" };
+  if (typeName === "null") return { type: "string", nullable: true, enum: [null] };
   if (typeName === "date") return { type: "string", format: "date-time" };
   if (typeName === "any" || typeName === "unknown") return {};
 
@@ -1703,6 +1711,7 @@ const BOARD_ONLY_OPERATIONS = new Set([
   "POST /api/companies/{companyId}/tools/stdio-templates",
   "POST /api/companies/{companyId}/tools/stdio-templates/{templateId}/disable",
   "POST /api/companies/{companyId}/tools/mcp/import-json",
+  "PUT /api/tool-connections/{connectionId}/catalog/{catalogEntryId}/github-advisory-access",
   "POST /api/tool-gateway/action-requests/{id}/approve",
   "POST /api/tool-gateway/action-requests/{id}/decline",
   "POST /api/companies/{companyId}/email/deliveries/{publicationId}/resolve",
@@ -1848,13 +1857,13 @@ function resolveOperationAuthLevel(
       || key === "GET /api/dot-mcp/requests/{id}"
       || key === "POST /api/dot-mcp/requests/{id}/dot-pairing"
       || key === "POST /api/dot-mcp/requests/{id}/dot-pairing/preview") return "public";
-  if (path === "/api/mcp/setup" || path === "/api/mcp/device/consent" || path.startsWith("/api/mcp/requests/") || path.startsWith("/api/mcp/connections")) return "board";
+  if (path === "/api/mcp/setup" || path === "/api/mcp/device/consent" || path.startsWith("/api/mcp/requests/") || path.startsWith("/api/mcp/connections") || path.startsWith("/api/dot-mcp/requests/")) return "board";
   if (/^\/api\/companies\/\{companyId\}\/agents\/\{agentId\}\/dot-binding(?:\/event-test)?$/.test(path)) return "board";
   if (path === "/api/companies/{companyId}/dot-invitations") return "board";
   if (path === "/api/companies/{companyId}/duet-invitations"
       || path === "/api/companies/{companyId}/agents/{agentId}/duet-binding") return "board";
   if (path === "/api/companies/{companyId}/muse-invitations"
-      || /^\/api\/companies\/\{companyId\}\/agents\/\{agentId\}\/muse-binding(?:\/(?:verify|revoke|pickup|attest-stop|attest-detector-cleanup|qualification))?$/.test(path)) return "board";
+      || /^\/api\/companies\/\{companyId\}\/agents\/\{agentId\}\/muse-binding(?:\/(?:verify|revoke|pickup|attest-stop|attest-detector-cleanup|reconcile-reads|qualification))?$/.test(path)) return "board";
   if (path === "/api/companies/{companyId}/grok-invitations"
       || /^\/api\/companies\/\{companyId\}\/agents\/\{agentId\}\/grok-binding(?:\/(?:routine|verify|retry|stop|recover))?$/.test(path)) return "board";
   if (PUBLIC_OPERATIONS.has(key)) return "public";
@@ -1971,7 +1980,7 @@ function applyDocumentFixups(document: any): any {
                 ? { actor: "board_or_agent" }
                 : { actor: "public" };
 
-      if (isVoiceSessionOperation(path) || path === `${museBindingPath}/pickup`) {
+      if (isVoiceSessionOperation(path) || path === `${museBindingPath}/pickup` || path === `${museBindingPath}/reconcile-reads`) {
         operation.security = [{[BOARD_SESSION_AUTH_SCHEME]: []}];
         operation["x-paperclip-authorization"] = {actor: "board", sessionBound: true};
       }
@@ -14604,12 +14613,76 @@ registerCurrentRoute({
 
 registerCurrentRoute({
   "x-paperclip-transport": "rest",
+  "x-paperclip-connection-management": "connections:configure",
+  method: "patch",
+  path: "/api/tool-connections/{connectionId}/github-toolsets",
+  tags: ["tool-access"],
+  summary: "Save the toolsets for an existing GitHub connection and discover actions",
+  description: "Requires an active built-in GitHub connection. Basic and All use an empty additionalToolsets array. Custom adds at least one toolset to Basic. Newly discovered actions require review before use.",
+  body: gitHubToolsetSelectionSchema,
+  responses: {
+    200: r.ok(z.object({
+      connection: z.object({
+        id: z.string().uuid(),
+        config: z.object({ githubToolsets: gitHubToolsetSelectionSchema }),
+      }),
+      catalog: z.array(z.object({
+        id: z.string().uuid(),
+        toolName: z.string(),
+        status: z.enum(TOOL_CATALOG_ENTRY_STATUSES),
+      })),
+      discoveredCount: z.number().int().nonnegative(),
+      quarantinedCount: z.number().int().nonnegative(),
+    })),
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    409: r.conflict,
+    422: r.unprocessable,
+  },
+});
+
+registerCurrentRoute({
+  "x-paperclip-transport": "rest",
   "x-paperclip-connection-management": "connections:read",
   method: "get",
   path: "/api/tool-connections/{connectionId}/catalog",
   tags: ["tool-access"],
   summary: "List a tool connection catalog",
   description: QUARANTINED_ACTION_REVIEW,
+});
+
+const githubAdvisoryAccessResponse = r.ok(z.object({ grant: githubAdvisoryGrantSchema.nullable() }));
+
+registerCurrentRoute({
+  "x-paperclip-transport": "rest",
+  "x-paperclip-connection-management": "connections:profiles",
+  method: "get",
+  path: "/api/tool-connections/{connectionId}/catalog/{catalogEntryId}/github-advisory-access",
+  tags: ["tool-access"],
+  summary: "Read the GitHub repository security advisory grant",
+  description: "Returns the current agent and owner/repo scope, or a null grant when the action is Off.",
+  responses: { 200: githubAdvisoryAccessResponse, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+
+registerCurrentRoute({
+  "x-paperclip-transport": "rest",
+  method: "put",
+  path: "/api/tool-connections/{connectionId}/catalog/{catalogEntryId}/github-advisory-access",
+  tags: ["tool-access"],
+  summary: "Set or clear the GitHub repository security advisory grant",
+  description: "A board user with connection management access can grant one assigned agent read access to one owner/repo. Off clears the grant and uses null for agentId and repository.",
+  body: githubAdvisoryAccessSchema,
+  responses: {
+    200: githubAdvisoryAccessResponse,
+    400: r.badRequest,
+    401: r.unauthorized,
+    403: r.forbidden,
+    404: r.notFound,
+    409: r.conflict,
+    422: r.unprocessable,
+  },
 });
 
 registerCurrentRoute({
@@ -15330,12 +15403,12 @@ registerCurrentRoute({
 });
 registerCurrentRoute({
   method: "get", path: `${museBindingPath}/pickup`, tags: ["agents"],
-  summary: "Check if the signed-in Muse owner can offer this queued task",
+  summary: "Check if the signed-in Muse owner can offer this queued task or direct message",
   query: musePickupTargetSchema, responses: { 200: r.ok(), ...museManagementErrors },
 });
 registerCurrentRoute({
   method: "post", path: `${museBindingPath}/pickup`, tags: ["agents"],
-  summary: "Submit one confirmed queued task for a Muse offer without accepting it",
+  summary: "Submit one confirmed task or direct message for a Muse offer without accepting it",
   body: musePickupSchema, responses: { 200: r.ok(), ...museManagementErrors },
 });
 registerCurrentRoute({
@@ -15372,6 +15445,12 @@ registerCurrentRoute({
   responses: { 200: r.ok(), ...museManagementErrors },
 });
 registerCurrentRoute({
+  method: "post", path: `${museBindingPath}/reconcile-reads`, tags: ["agents"],
+  summary: "Close a company owner's review of pending native reads after a Muse Stop attestation",
+  body: museReconcileReadsSchema,
+  responses: { 204: { description: "Review closed. Eligible queued work can start. Read results remain unknown." }, ...museManagementErrors },
+});
+registerCurrentRoute({
   method: "post", path: `${museBindingPath}/qualification`, tags: ["agents"],
   summary: "Begin a bounded 24-hour personal Muse qualification with an immutable deadline",
   body: museQualificationIdentitySchema.extend({ generation: z.number().int().positive(), expectedRevision: z.number().int().positive() }).strict(),
@@ -15392,12 +15471,16 @@ const dotInvitationResponseSchema = z.object({
   agent: z.object({ id: z.string().uuid(), name: z.string(), status: z.string() }),
   approvalId: z.string().uuid().nullable(),
   binding: z.object({
-    id: z.string().uuid(), generation: z.number().int().positive().optional(), status: z.string(), connected: z.boolean(),
+    id: z.string().uuid(), companyId: z.string().uuid().optional(), agentId: z.string().uuid().optional(),
+    generation: z.number().int().positive().optional(), status: z.string(), connected: z.boolean(),
     subscriptionVerified: z.boolean(), subscriptionExpired: z.boolean().optional(), hasPendingChallenge: z.boolean(),
+    pairingOperatorId: z.string().optional(),
     setupVerification: z.enum(["available", "operator_required", "reconnect"]).optional(),
     subscriptionExpiresInMs: z.number().int().positive().nullable().optional(),
+    canReconnect: z.boolean().optional(),
     assignment: z.object({ status: z.string(), attentionRequired: z.boolean() }).nullable().optional(),
     chatOperatorId: z.string().optional(),
+    subscriptionRenewalOperatorId: z.string().optional(),
     pickupOffer: z.object({ assignmentId: z.string().uuid(), runId: z.string().uuid(),
       operatorId: z.string(), expiresInMs: z.number().int().positive() }).optional(),
     pairingExpiresAt: z.string().datetime().nullable(), challengeExpiresAt: z.string().datetime().nullable(),
@@ -15460,7 +15543,16 @@ registerCurrentRoute({
 registerCurrentRoute({
   method: "get", path: "/api/companies/{companyId}/agents/{agentId}/duet-binding", tags: ["agents"],
   summary: "Check Claude connector authorization and confirmed tool access",
-  responses: { 200: r.ok(), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+  description: "Only the operator who started a pending setup can replace its code. The binding includes pairingOperatorId only for that operator with configuration access.",
+  responses: { 200: r.ok(z.object({
+    enabled: z.boolean(), resourceUrl: z.string().nullable(), agentStatus: z.string(),
+    agentLifecycleState: z.enum(AGENT_LIFECYCLE_STATES), canConfigureConnection: z.boolean(), canManageBinding: z.boolean(),
+    binding: dotInvitationResponseSchema.shape.binding.unwrap().pick({
+      id: true, companyId: true, agentId: true, generation: true, status: true, connected: true,
+      subscriptionVerified: true, assignment: true, hasPendingChallenge: true,
+      pairingOperatorId: true, pairingExpiresAt: true, challengeExpiresAt: true,
+    }).extend({ providerKind: z.literal("claude_duet"), wakeVerified: z.literal(false) }).nullable(),
+  })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
 });
 registerCurrentRoute({
   method: "post", path: "/api/companies/{companyId}/agents/{agentId}/duet-binding", tags: ["agents"],
@@ -15592,6 +15684,18 @@ for (const suffix of ["/dot-pairing/preview", "/dot-pairing"]) registerCurrentRo
     : "Consume a same-origin one-use pairing capability and approve its exact Dot agent connection",
   body: z.object({ pairingCode: z.string().regex(/^[A-Za-z0-9_-]{32}$/) }).strict(),
   responses: { 200: r.ok(), 400: r.badRequest, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
+});
+registerCurrentRoute({
+  method: "get", path: "/api/dot-mcp/requests/{id}/agent-targets", tags: ["tool-gateway"],
+  summary: "List named agents a signed-in operator can connect to this client",
+  query: mcpAgentConnectionTargetQuerySchema,
+  responses: { 200: r.ok(z.array(mcpAgentConnectionTargetSchema)), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound },
+});
+registerCurrentRoute({
+  method: "post", path: "/api/dot-mcp/requests/{id}/agent-consent", tags: ["tool-gateway"],
+  summary: "Approve or decline a named agent connection in a same-origin operator session",
+  body: mcpAgentConnectionConsentSchema,
+  responses: { 200: r.ok(z.object({ redirectUrl: z.url() })), 400: r.badRequest, 401: r.unauthorized, 403: r.forbidden, 404: r.notFound, 409: r.conflict },
 });
 registerCurrentRoute({
   method: "post", path: "/api/mcp/requests/{id}/consent", tags: ["tool-gateway"],
