@@ -256,6 +256,27 @@ describe("AgentBasicsDialog single-modal New Agent flow", () => {
     );
   });
 
+  it("offers an external invitation only until the form creates a draft", async () => {
+    flushSync(() => {
+      root.render(
+        <QueryClientProvider client={makeClient()}>
+          <AgentBasicsDialog open onClose={() => {}} onComplete={() => {}} onInvite={() => {}} />
+        </QueryClientProvider>,
+      );
+    });
+    expect(findButton("Invite an external agent")).toBeDefined();
+
+    const nameInput = document.body.querySelector<HTMLInputElement>('input[placeholder="e.g. Darnold"]')!;
+    flushSync(() => setInputValue(nameInput, "Nova"));
+    flushSync(() => findButton("Choose adapter")!.click());
+    await vi.waitFor(() => expect(findButton("Back")).toBeDefined());
+    await vi.waitFor(() => expect(findButton("Back")!.disabled).toBe(false));
+    flushSync(() => findButton("Back")!.click());
+
+    expect(document.body.querySelector('input[placeholder="e.g. Darnold"]')).not.toBeNull();
+    expect(findButton("Invite an external agent")).toBeUndefined();
+  });
+
   it("drops non-core harnesses straight to runtime without Connect step or hire", async () => {
     const onComplete = vi.fn();
     const client = makeClient();

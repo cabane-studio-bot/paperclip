@@ -6,10 +6,10 @@ import { ExternalAgentInviteDialog } from "@/components/new-agent/ExternalAgentI
 import { HireFromAwsAgentCoreDialog } from "@/components/aws-agentcore/HireFromAwsAgentCoreDialog";
 import { HireFromFoundryDialog } from "@/components/foundry/HireFromFoundryDialog";
 import {
-  AgentBasicsDialog,
   isCoreProviderAdapter,
   type AgentBasicsStep,
 } from "@/components/new-agent/AgentBasicsDialog";
+import { AgentBasicsInviteDialog } from "@/components/new-agent/AgentBasicsInviteDialog";
 import { useBreadcrumbs } from "@/context/BreadcrumbContext";
 import { useCompany } from "@/context/CompanyContext";
 import { useAwsAgentcoreEnabled } from "@/hooks/useAwsAgentcoreEnabled";
@@ -193,9 +193,9 @@ export function NewAgent() {
   }
 
   return (
-    <AgentBasicsDialog
+    <AgentBasicsInviteDialog
       key={`${selectedCompanyId}:${effectiveSetupAgentId ?? "new"}`}
-      open
+      companyId={selectedCompanyId}
       setupAgentId={effectiveSetupAgentId}
       initialName={initialName}
       initialAdapter={initialAdapter}

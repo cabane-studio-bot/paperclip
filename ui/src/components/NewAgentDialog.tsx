@@ -1,13 +1,12 @@
 import { useState } from "react";
 import type { Agent } from "@paperclipai/shared";
 import { useCompany } from "../context/CompanyContext";
-import { ExternalAgentInviteDialog } from "./new-agent/ExternalAgentInviteDialog";
 import { HireFromAwsAgentCoreDialog } from "./aws-agentcore/HireFromAwsAgentCoreDialog";
 import { useAwsAgentcoreEnabled } from "@/hooks/useAwsAgentcoreEnabled";
 import { useNavigate } from "@/lib/router";
 import { useDialog } from "../context/DialogContext";
 import { agentUrl } from "../lib/utils";
-import { AgentBasicsDialog } from "./new-agent/AgentBasicsDialog";
+import { AgentBasicsInviteDialog } from "./new-agent/AgentBasicsInviteDialog";
 
 export function NewAgentDialog() {
   const { newAgentOpen, closeNewAgent } = useDialog();
@@ -31,7 +30,6 @@ function NewAgentDialogContent({
 }) {
   const navigate = useNavigate();
   const { enabled: awsAgentcoreEnabled } = useAwsAgentcoreEnabled();
-  const [invite, setInvite] = useState(false);
   const [hireAwsAgentcore, setHireAwsAgentcore] = useState<{
     open: boolean;
     setupAgentId?: string;
@@ -39,15 +37,6 @@ function NewAgentDialogContent({
     appearance?: Agent["appearance"];
   }>({ open: false });
 
-  if (invite && companyId) {
-    return (
-      <ExternalAgentInviteDialog
-        companyId={companyId}
-        onClose={onClose}
-        onBack={() => setInvite(false)}
-      />
-    );
-  }
   if (hireAwsAgentcore.open && companyId && awsAgentcoreEnabled) {
     return (
       <HireFromAwsAgentCoreDialog
@@ -71,14 +60,13 @@ function NewAgentDialogContent({
     );
   }
   return (
-    <AgentBasicsDialog
+    <AgentBasicsInviteDialog
+      companyId={companyId}
       key={`${companyId ?? "none"}:${hireAwsAgentcore.setupAgentId ?? "new"}`}
-      open
       setupAgentId={hireAwsAgentcore.setupAgentId}
       initialName={hireAwsAgentcore.initialName}
       initialStep={hireAwsAgentcore.initialName ? "adapter" : "name"}
       onClose={onClose}
-      onInvite={companyId ? () => setInvite(true) : undefined}
       onHireAwsAgentCore={
         companyId && awsAgentcoreEnabled
           ? (draft) =>
